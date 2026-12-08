@@ -17,7 +17,7 @@ Each electrode is handled on its own, using every spike of the whole recording; 
 - **Output:** scores on PC1–PC3, `(x − mean) · v_k`, and the explained variance of each, `λ_k / Σ max(λ, 0)`. These are kept per electrode in `res.pcs` (n × 3) and `res.explained`.
 - PCA runs only as part of sorting. An electrode with fewer than `max(20, duration × minRate)` spikes was neither sorted nor PCA'd.
 
-## Sorting pipeline (port of SAMS, Ren et al. 2025, `src/process_electrode.m`)
+## Sorting pipeline (port of SAMS, [Ren et al. 2025](https://doi.org/10.1101/2025.02.08.637245), `src/process_electrode.m`)
 
 1. PCA, as above.
 2. Initial clusters on PC1–PC2. K-means is run for K = 2…maxK (k-means++ seeding, best of 3 runs by within-cluster sum of squares, mulberry32 RNG seeded `0x5A15 + channel`), and K is chosen by the lowest Davies–Bouldin index. SAMS uses spectral clustering here.

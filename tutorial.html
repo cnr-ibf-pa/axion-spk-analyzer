@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MEA Pipeline Tutorial</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body class="page-tut">
+<!--
+  Tutorial of the MEA pipeline.
+  - The definition boxes are filled from js/info.js: the same texts as the "i" buttons of mea_pipeline.html.
+  - The code boxes are filled from the functions loaded from js/spk_reader.js and js/analysis.js, so they
+    always show the code the page runs. The explanations around them are written by hand: update them when
+    a function changes.
+  - Functions that live in js/mea_pipeline.js (the page itself) are described in words, with their names.
+-->
+<div class="topbar">
+<header>
+  <h1>MEA Pipeline · Tutorial</h1>
+  <span class="spacer"></span>
+  <a class="btn" href="mea_pipeline.html">Open the pipeline</a>
+  <button id="themeBtn" type="button" title="Switch light / dark">Theme</button>
+</header>
+</div>
+
+<div class="tutwrap">
+<nav class="toc" id="toc" aria-label="Contents">
+  <h2>Contents</h2>
+  <button type="button" class="toctog" id="tocTog" aria-expanded="false" aria-controls="tocList"><span class="lbl">Contents</span><span class="cur" id="tocCur"></span><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <ol id="tocList">
+    <li><a href="#intro">How the page works</a></li>
+    <li><a href="#reader">Reading the .spk file</a></li>
+    <li><a href="#prepare">Preparing the recording</a></li>
+    <li><a href="#replay">Activity replay</a></li>
+    <li><a href="#map">Plate map and spike raster</a></li>
+    <li><a href="#wave">Waveforms per electrode</a></li>
+    <li><a href="#fs">Firing statistics</a></li>
+    <li><a href="#nb">Network bursts</a></li>
+    <li><a href="#corr">Correlation between electrodes</a></li>
+    <li><a href="#cmp">Multi-recording analysis</a></li>
+    <li><a href="#verify">Verification and Python versions</a></li>
+    <li><a href="#index">Index of functions</a></li>
+    <li><a href="#jsfn">Built-in JavaScript functions</a></li>
+  </ol>
+</nav>
+
+<main>
+
+<!-- ================================================================ -->
+<section id="intro">
+<h2>1 · How the page works</h2>
+<p>The MEA pipeline (<code>mea_pipeline.html</code>) analyses Axion BioSystems spike files (<code>.spk</code>, written by AxIS / AxIS Navigator). The file is read in the browser and is never uploaded. Each recording opens in its own tab, named after the file; the <b>Multi-recording analysis</b> tab compares the open recordings. The tab bar is split in two: two thirds of the width for <b>Recordings</b>, on the left in blue (the menu beside the caption lists every open recording: choose one to go to its tab), and one third for <b>Comparison</b>, on the right in magenta.</p>
+<p>The work is split into four scripts, loaded in this order:</p>
+<table class="tt">
+  <thead><tr><th>File</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><td><code>js/spk_reader.js</code></td><td>Reads the binary file: header, channel map, metadata and every spike. One function, <code>parseSpk</code>.</td></tr>
+    <tr><td><code>js/analysis.js</code></td><td>Every computation: per-electrode summaries, replay counts, waveform statistics, firing statistics, network bursts, correlation between electrodes and the comparison between recordings. These functions never read the page or draw: everything they need is passed in, and they return numbers.</td></tr>
+    <tr><td><code>js/info.js</code></td><td>The definitions shown by the <span class="ib-demo">i</span> buttons. The same texts are shown in this tutorial.</td></tr>
+    <tr><td><code>js/mea_pipeline.js</code></td><td>The page: reads the controls, calls the analysis functions, draws the charts and tables, handles tabs, panels and exports.</td></tr>
+  </tbody>
+</table>
+<p>The flow is always the same:</p>
+<ol class="flow">
+  <li><b>Open a file</b> → <code>parseSpk</code> turns the bytes into a recording object <code>R</code>.</li>
+  <li><code>prepare(R)</code> adds the per-electrode lists and summaries that every panel uses.</li>
+  <li>Each panel takes what it needs from <code>R</code>, applies its own settings, calls its analysis functions and draws the result.</li>
+</ol>
+<p><b>Conventions in the code.</b> Times are in seconds, voltages in µV. A spike is identified by its index <code>i</code> in the file (spikes are in time order). An electrode is identified by its index <code>c</code> in the file's channel list; its label is <code>well_columnrow</code>, e.g. <code>B2_15</code> = well B2, electrode column 1, row 5. Nothing is smoothed, filtered or interpolated unless a definition says so.</p>
+<p><b>How to read this tutorial.</b> For each panel: what it shows and how to use it, then its definitions (the same boxes as the <span class="ib-demo">i</span> buttons), then the code. Each code box shows the exact source the page runs, read live from the scripts; the text before it explains it step by step. The built-in JavaScript functions in the code (<code>Math.floor</code>, <code>new Set</code>, <code>.sort</code>…) are underlined with dots: hover or tap one for a short explanation; they are all listed in section 13.</p>
+</section>
+
+<!-- ================================================================ -->
+<section id="reader">
+<h2>2 · Reading the .spk file</h2>
+<h3>Using it</h3>
+<ul>
+  <li>Drop one or more <code>.spk</code> files on the page, or use <b>Open .spk…</b>. Each file opens in a new tab named after it.</li>
+  <li>Supported: file header version 1.x, spike data (<code>Spike_v1</code>). Raw-voltage files (<code>.raw</code>) are refused with a message.</li>
+  <li>If the file is damaged (a checksum fails) it is refused rather than read partly.</li>
+</ul>
+<h3>How the file is laid out</h3>
+<ul>
+  <li><b>Primary header</b> (first 1024 bytes): the magic word <code>AxionBio</code>, the version, the position of the first entry and a table of up to 123 entry records. Each record is 8 bytes: the top byte is the entry type, the other 56 bits its length. A CRC-32 of bytes 0–1017 is stored at byte 1018.</li>
+  <li><b>Entries</b>, read in the order listed:
+    <ul>
+      <li>type 1, <i>Notes</i>: investigator, recording name, description (618-byte records);</li>
+      <li>type 2, <i>Channel array</i>: the plate type and, for every channel, well column/row, electrode column/row, amplifier chunk and channel index;</li>
+      <li>type 7, <i>Block-vector header</i>: sampling frequency, voltage scale (volts per integer step), samples per spike, block header size, dates, duration, the AxIS settings text (<code>Description</code>), and where the spike data start and how long they are. Its own CRC is checked. For spike files a second header follows with the list of recorded channels;</li>
+      <li>type 6, <i>Tags</i>: key/value metadata and the well treatments (name, colour, control flag);</li>
+      <li>type 3 and others: skipped here (the spike data are read afterwards, from the start and length given in the block-vector header);</li>
+      <li>type 0: end of the entries. Otherwise a sub-header (magic word, 126 more records, its own CRC) continues the list.</li>
+    </ul></li>
+  <li><b>Spike data</b>: one fixed-size block per spike, <code>BlockHeaderSize + 2 × NumSamplesPerBlock</code> bytes. In each block:
+    <table class="tt small">
+      <thead><tr><th>Bytes</th><th>Field</th><th>Type</th></tr></thead>
+      <tbody>
+        <tr><td>0–7</td><td>sample number of the first stored sample</td><td>int64</td></tr>
+        <tr><td>8</td><td>channel index</td><td>uint8</td></tr>
+        <tr><td>9</td><td>amplifier chunk</td><td>uint8</td></tr>
+        <tr><td>10–13</td><td>trigger offset: the sample, inside the cut-out, where the threshold was crossed</td><td>int32</td></tr>
+        <tr><td>14–21</td><td>the detector's noise SD at that moment, in volts</td><td>float64</td></tr>
+        <tr><td>22–29</td><td>the threshold multiplier (e.g. 6 for 6 × SD)</td><td>float64</td></tr>
+        <tr><td>header end …</td><td>the waveform: <code>NumSamplesPerBlock</code> samples</td><td>int16 each</td></tr>
+      </tbody>
+    </table></li>
+</ul>
+<h3>The code</h3>
+<p><code>parseSpk(buf)</code> receives the whole file as an <code>ArrayBuffer</code> and returns the recording object. Step by step:</p>
+<ol>
+  <li><code>rd</code> is a small set of readers that read a value at the cursor <code>p</code> and move it forward (all little-endian). <code>records(n)</code> reads <code>n</code> entry records.</li>
+  <li>The magic word, version and primary-header CRC are checked; any mismatch stops with an error.</li>
+  <li>The <code>while (!done)</code> loop walks the entries; for each type it reads the fields listed above. A tag is read inside <code>try</code>, so a malformed tag is skipped instead of stopping the reading.</li>
+  <li>After the entries, the file must contain one spike block-vector header with one channel per block; otherwise the file is refused.</li>
+  <li><b>Metadata</b>: key/value tags (the latest revision wins), or, in older files, the last note. Well tags give each well its treatment.</li>
+  <li><b>Spikes</b>: a lookup table maps (amplifier chunk, channel index) to the electrode index <code>c</code>. For each block the time is <code>(first sample + trigger offset) / fs</code>, so a spike's time is the moment of its threshold crossing. Electrode, trigger offset, noise SD and threshold multiplier are stored in typed arrays.</li>
+  <li>The waveforms are not copied: <code>waveOffset(i)</code> gives where spike <i>i</i>'s samples start, and they are read only when a panel needs them.</li>
+  <li>The page relies on spikes in time order. If the file is not ordered, all arrays are sorted on load and a warning is shown.</li>
+</ol>
+<pre class="code" data-fn="parseSpk"></pre>
+<p class="hint">Helpers: <code>crc32</code> computes the CRC-32 (IEEE) checksum; <code>PLATES</code> maps the plate-type code to Axion's plate name when the settings text does not give it.</p>
+<pre class="code" data-fn="crc32"></pre>
+</section>
+
+<!-- ================================================================ -->
+<section id="prepare">
+<h2>3 · Preparing the recording</h2>
+<h3>Using it</h3>
+<p>Under the file name, six tiles summarise the recording; they stay at the top while you scroll:</p>
+<ul>
+  <li><b>Spikes</b>: all spikes in the file, and spikes per second over the whole plate.</li>
+  <li><b>Active electrodes</b>: here simply electrodes with at least one spike, out of the recorded ones. (Firing statistics uses a stricter rule: see <i>Active electrode</i> below.)</li>
+  <li><b>Duration</b>, start date and time; <b>Sampling rate</b> and samples per spike; <b>Plate</b> type and layout; <b>Wells recorded</b> and their treatments.</li>
+</ul>
+<p>Every panel from the plate map down can be folded to its title with its arrow, or all at once with <b>Collapse all</b> / <b>Expand all</b>. A folded panel is not computed or drawn until it is opened.</p>
+<h3>The code</h3>
+<p><code>prepare(R)</code> runs once per file and adds to <code>R</code> everything the panels share:</p>
+<ol>
+  <li><code>R.duration</code>: the duration from the header (or the time of the last spike in old files).</li>
+  <li><code>R.perCh[c]</code>: the indices of electrode <i>c</i>'s spikes, in time order. Built in two passes: count the spikes of each electrode, then fill pre-sized arrays. <code>R.counts</code> and <code>R.rate</code> (spikes / duration) follow.</li>
+  <li><code>R.recorded</code>: the electrodes listed in the spike header (the channels AxIS recorded), plus any electrode with spikes.</li>
+  <li><code>R.ptp[i]</code>: peak-to-peak amplitude of every spike, max − min of its stored samples in µV. <code>R.medPtp[c]</code> is its median per electrode (the plate map's “Median spike amplitude”).</li>
+  <li><code>R.medNoise[c]</code>: the median, over the electrode's spikes, of the noise SD stored by the detector (µV); <code>R.thrMult[c]</code>: the threshold multiplier.</li>
+  <li><code>R.geo</code>: rows and columns of wells and of electrodes per well, from the largest values in the channel map; <code>R.rows</code>: the recorded electrodes sorted by well row, well column, electrode row, electrode column (the order used in the raster and tables).</li>
+  <li><code>R.settings</code>: the AxIS settings text split into sections by <code>parseSettings</code> (shown under <b>Recording details</b>), and from it the plate name and the “Allow Sample Overlap” setting.</li>
+  <li><code>R.minIsiAll</code>: the shortest interval between two spikes of the same electrode in the whole file (used for the <i>Detector limit</i> note).</li>
+</ol>
+<pre class="code" data-fn="prepare"></pre>
+<pre class="code" data-fn="parseSettings"></pre>
+<pre class="code" data-fn="median"></pre>
+</section>
+
+<!-- ================================================================ -->
+<section id="replay">
+<h2>4 · Activity replay</h2>
+<h3>Using it</h3>
+<ul>
+  <li><b>Play</b> runs the recording; the plate map then shows, for every electrode, how many spikes it fired in the last <b>Activity window</b> (10 ms – 1 s). <b>Speed</b> sets how fast the recording plays (0.1× – 60× real time).</li>
+  <li>The timeline below shows the spikes per second of the whole plate. Click or drag on it to move the playhead. <kbd>Space</kbd> plays or pauses; <kbd>←</kbd> <kbd>→</kbd> step one window (with <kbd>Shift</kbd>: ten).</li>
+  <li><b>Stop</b> returns the plate map to the measure chosen in its <b>Colour</b> menu.</li>
+</ul>
+<h3>What is computed</h3>
+<p>The activity of electrode <i>e</i> at time <i>t</i> is a plain count in a causal window of width Δ: its spikes with <i>t</i> − Δ &lt; spike time ≤ <i>t</i>. No kernel, no smoothing. The colour scale is fixed for the whole replay, so colours can be compared over time: its top is the 99th percentile of the non-zero window counts at 2,000 evenly spaced times through the recording (page function <code>replayScale</code>).</p>
+<h3>The code</h3>
+<p><code>windowCounts(R, t, win, out)</code> finds the window's first and last spike with two binary searches on the sorted spike times (<code>upperBound</code> gives the first spike after a time), then adds one to the count of each spike's electrode. The cost depends on the spikes inside the window, not on the length of the recording, which is what lets the replay run smoothly.</p>
+<pre class="code" data-fn="windowCounts"></pre>
+<pre class="code" data-fn="upperBound"></pre>
+<pre class="code" data-fn="lowerBound"></pre>
+</section>
+
+<!-- ================================================================ -->
+<section id="map">
+<h2>5 · Plate map and spike raster</h2>
+<h3>Plate map</h3>
+<ul>
+  <li>One square per electrode, grouped by well, coloured by the measure chosen in <b>Colour</b>: mean firing rate (linear or log scale), spike count, median spike amplitude (<code>R.medPtp</code>), or one of the firing statistics (Fano factor, CV, CV2, LV, median ISI, short ISIs; see section 7, computed over the Firing statistics period).</li>
+  <li>The scale runs from 0 to the largest value among the recorded electrodes (log scale: from the smallest to the largest positive value). Electrodes without spikes and electrodes not recorded have their own colours, shown in the legend.</li>
+  <li>Hover a square for its values; click it to select that electrode in every panel.</li>
+</ul>
+<h3>Spike raster</h3>
+<ul>
+  <li>One row per electrode, one tick per spike; rows grouped by well. <b>Wells</b> limits the rows to one well; <b>Rows</b> shows only electrodes with spikes, or every recorded electrode. Click a row to select its electrode.</li>
+  <li>The strip at the top is the spikes per second of all shown electrodes.</li>
+  <li>The raster shows a <b>time window</b>: drag on it to zoom, use ◀ ▶ to move, <b>Zoom out</b> / <b>Whole recording</b>, or type <b>From</b> / <b>to</b>. This window also chooses the spikes of the Waveforms panel, and the Firing statistics period when that is set to <i>Raster window</i>.</li>
+</ul>
+<p class="hint">Both are drawing only: the values come from <code>prepare</code> and <code>electrodeStats</code>. The colour scale is computed by the page function <code>plateScale</code>.</p>
+</section>
+
+<!-- ================================================================ -->
+<section id="wave">
+<h2>6 · Waveforms per electrode</h2>
+<h3>Using it</h3>
+<ul>
+  <li>The spikes shown are those of the raster's time window.</li>
+  <li><b>Well</b>: the grid on the right shows every electrode of that well (up to 60 spikes each, mean in green); click one to select it. The large plot on the left is the selected electrode.</li>
+  <li><b>Align on</b>: which sample is time 0 for each spike: the threshold crossing as stored by the detector, the most negative sample, the most positive sample, or the largest absolute sample.</li>
+  <li><b>Show</b>: individual spikes (how many: <b>Spikes</b>), or the density of all spikes (a 2-D histogram, darker = more spikes at that voltage at that instant, normalised per time column).</li>
+  <li><b>Y scale</b>: the same range for every electrode of the well, or each electrode its own range.</li>
+  <li>Under the plot: trough, peak and peak-to-peak of the mean waveform, the time from trough to next peak, the detector's noise SD and threshold, and the signal-to-noise ratio.</li>
+</ul>
+<div class="defs" data-info="wfTtp wfNoise wfSnr"></div>
+<h3>The code</h3>
+<p><b>Which spikes.</b> The page function <code>windowSpikes(c)</code> takes electrode <i>c</i>'s spikes inside the raster window with two binary searches on <code>R.perCh[c]</code>. When there are more than the number to draw, <code>pickSpikes</code> takes them evenly through the window (index <code>⌊k · n / max⌋</code>), not at random, so the same window always shows the same spikes.</p>
+<p><code>readSpike(R, i)</code> reads spike <i>i</i>'s samples and converts them to µV (integer × <code>VoltageScale</code> × 10⁶).</p>
+<pre class="code" data-fn="readSpike"></pre>
+<p><code>alignIndex(R, w, i, mode)</code> returns the sample that becomes time 0: the stored trigger offset (<code>"trig"</code>), or the position of the minimum, maximum or largest absolute value. Alignment only shifts whole samples; nothing is interpolated.</p>
+<pre class="code" data-fn="alignIndex"></pre>
+<p><code>waveStats(R, idx, mode)</code> puts all the chosen spikes on a common lag axis (lag = sample − alignment sample). Because spikes are aligned differently, the axis runs from <code>lagMin</code> to <code>lagMax</code> and not every spike covers every lag; <code>cnt[j]</code> counts how many do. At each lag it accumulates the sum and the sum of squares, giving the mean and the SD (divided by the number of spikes at that lag, i.e. the population SD, used for the ± 1 SD band). A lag is marked usable (<code>ok</code>) when at least half the spikes cover it.</p>
+<pre class="code" data-fn="waveStats"></pre>
+<p><code>waveMeasures(R, st, c)</code> measures the mean waveform on usable lags only: the trough (minimum), the peak (maximum), peak-to-peak, the trough-to-next-peak time (the largest value after the trough, converted with the sampling rate), and the SNR with the electrode's median detector noise.</p>
+<pre class="code" data-fn="waveMeasures"></pre>
+</section>
+
+<!-- ================================================================ -->
+<section id="fs">
+<h2>7 · Firing statistics</h2>
+<h3>Using it</h3>
+<ul>
+  <li><b>Period</b>: the whole recording, or the raster's time window. Every number in this panel, the network bursts and the firing-based plate-map colours are computed over this period.</li>
+  <li>The settings row: <b>Active ≥</b> (spikes/min), <b>Rate bin Δ</b>, <b>Short-ISI limit</b>, <b>Min. intervals</b>, and the <b>Autocorrelogram</b> range and bin. Each has an <span class="ib-demo">i</span> button.</li>
+  <li><b>Selected electrode</b>: its numbers, rate over time, interval distribution and autocorrelogram.</li>
+  <li><b>Electrodes</b>: one row per electrode (click a header to sort; click a row to select the electrode). <b>Wells</b>: one row per well, grouped by treatment, as the median or mean ± SD over active electrodes.</li>
+  <li><b>Export electrodes (CSV)</b> and <b>Export wells (CSV)</b> save the two tables.</li>
+</ul>
+<h3>Definitions</h3>
+<div class="defs" data-info="rate active ratebin fano isi minisi cv cv2 lv short ratebins isihist acg dead wellrate"></div>
+<h3>The code</h3>
+<p><b>Input.</b> The page function <code>periodTimes(c)</code> returns the spike times of electrode <i>c</i> inside the period [<i>a</i>, <i>a</i> + <i>T</i>] (both ends included). The page then calls <code>electrodeStats(t, a, T, prm)</code> for every recorded electrode, with the settings in <code>prm</code> (<code>activePerMin</code>, <code>fanoBin</code>, <code>minIsi</code>, <code>shortIsi</code>).</p>
+<p><code>electrodeStats</code>, step by step:</p>
+<ol>
+  <li><b>Rate and active flag</b>: <code>N / T</code>; active when 60 × rate ≥ the threshold.</li>
+  <li><b>Fano factor</b>: <code>binCounts</code> counts the spikes in the whole bins of width Δ; the Fano factor is their sample variance over their mean, defined when there are at least 2 bins and at least one spike.</li>
+  <li><b>Intervals</b>: <code>tau[i] = t[i+1] − t[i]</code>. If there are fewer than <code>minIsi</code>, every interval statistic is set to NaN (shown as “–”).</li>
+  <li><b>Mean, median, CV</b>: the median uses <code>quantileSorted</code> (interpolating between the two middle values, as numpy); the CV is the sample SD (<i>n</i> − 1) over the mean.</li>
+  <li><b>CV2 and LV</b>: one loop over neighbouring pairs of intervals (pairs whose sum is 0 are skipped).</li>
+  <li><b>Short intervals</b>: the percentage below the short-ISI limit.</li>
+</ol>
+<pre class="code" data-fn="electrodeStats"></pre>
+<p><code>binCounts</code> places each spike in bin <code>⌊(t − a)/Δ⌋</code> and ignores the incomplete last bin. The <code>1e-9</code> keeps a period that is an exact multiple of Δ from losing its last bin to rounding.</p>
+<pre class="code" data-fn="binCounts"></pre>
+<pre class="code" data-fn="sampleSD"></pre>
+<pre class="code" data-fn="quantileSorted"></pre>
+<p><code>isiHistogram</code> computes the interval histogram on a log axis: bin <code>⌊log₁₀(τ / lo) × perDecade⌋</code>, each count divided by all intervals. Intervals outside the axis are counted in <code>outside</code> but still in the denominator.</p>
+<pre class="code" data-fn="isiHistogram"></pre>
+<p><code>autocorrelogram</code> takes every pair of spikes closer than <i>W</i> (the inner loop stops at the first spike beyond <i>W</i>, so the cost grows with the spikes per window, not with <i>N</i>²). Each pair adds one to the bin at +lag and one to the mirror bin at −lag. Dividing by <i>N</i> × <i>b</i> turns the counts into a rate (spikes/s) at each lag.</p>
+<pre class="code" data-fn="autocorrelogram"></pre>
+<p class="hint"><b>Well table</b> (page function <code>computeStats</code>): for each well, the well rate is all spikes of its recorded electrodes over <i>T</i>; every other column is the median or mean ± sample SD of the electrode values over its active electrodes only.</p>
+</section>
+
+<!-- ================================================================ -->
+<section id="nb">
+<h2>8 · Network bursts</h2>
+<h3>Using it</h3>
+<ul>
+  <li><b>Well</b>: the well shown in the timeline; every recorded well is analysed.</li>
+  <li>Three methods run side by side, each with its own settings: <b>1 · ISI<sub>N</sub></b> (with <b>Valley</b> to set its threshold from the histogram), <b>2 · Burst grouping</b>, <b>3 · Recruitment</b>. <b>All methods</b> holds the minimum number of electrodes <i>m</i>.</li>
+  <li>The timeline shows the electrodes firing per recruitment bin, the spikes of the well's active electrodes, and the network bursts of each method in its own colour. Use <b>View</b>, ◀ ▶ and <b>Whole period</b> to move; click a network burst to zoom on it.</li>
+  <li>Below: the ISI<sub>N</sub> histogram, the agreement between methods, and the statistics per well and method. <b>Export network bursts (CSV)</b> saves every network burst; <b>Export summary (CSV)</b> the statistics.</li>
+</ul>
+<h3>Definitions</h3>
+<div class="defs" data-info="nbCommon nbIsin nbGroup nbRecruit nbHist nbAgree nbStats"></div>
+<h3>The code</h3>
+<p><b>Input</b> (page function <code>computeNB</code>): for each recorded well, the spike trains of its <b>active</b> electrodes over the Firing statistics period, as a list <code>[{c, t}]</code> in ascending electrode index. <code>nbWell(trains, a, T, p)</code> then does everything for that well:</p>
+<pre class="code" data-fn="nbWell"></pre>
+<p><code>nbRequired</code> gives the number of electrodes a method requires: the larger of <i>m</i> and ⌈<i>f</i> × <i>A</i>⌉.</p>
+<pre class="code" data-fn="nbRequired"></pre>
+<p><code>nbPooled</code> merges the trains into one sorted train <code>s</code>, keeping each spike's electrode in <code>e</code>; equal times are ordered by electrode, so the result does not depend on the order of the input.</p>
+<pre class="code" data-fn="nbPooled"></pre>
+<h4>Method 1 · ISI<sub>N</sub></h4>
+<p><code>nbIsinValues</code> computes, for every window of <i>N</i> consecutive pooled spikes, the time it spans. <code>nbIsin</code> walks the windows: a qualifying window (span ≤ θ<sub>N</sub>) that starts before the current candidate ends extends it; otherwise the candidate is closed and a new one starts. <code>close()</code> keeps a candidate with enough spikes on at least <i>m</i> distinct electrodes. <code>!(d[i] &lt;= thr)</code> also rejects a missing threshold (NaN).</p>
+<pre class="code" data-fn="nbIsinValues"></pre>
+<pre class="code" data-fn="nbIsin"></pre>
+<p><code>nbIsinHist</code> bins the window spans on a log axis (counts; the page divides by all windows). <code>nbValley</code> finds the fullest bin <i>p</i>, then for every later bin <i>v</i> its depth: the lower of <i>h<sub>p</sub></i> and the highest bin after <i>v</i>, minus <i>h<sub>v</sub></i>. The deepest bin wins, and the threshold is its upper edge. <code>suf</code> holds the running maximum from the right, so this is one pass.</p>
+<pre class="code" data-fn="nbIsinHist"></pre>
+<pre class="code" data-fn="nbValley"></pre>
+<h4>Method 2 · Burst grouping</h4>
+<p><code>nbSingle</code> finds the bursts of one electrode: it scans the train and closes a run whenever an interval exceeds ISI<sub>max</sub>; runs of at least <i>n<sub>b</sub></i> spikes are kept. <code>nbGroup</code> collects every electrode's bursts as [onset, electrode, end], sorts them by onset, and chains them: a burst whose onset is more than τ after the previous onset starts a new group. A group with enough distinct electrodes becomes a network burst from its first onset to the latest end of its bursts.</p>
+<pre class="code" data-fn="nbSingle"></pre>
+<pre class="code" data-fn="nbGroup"></pre>
+<h4>Method 3 · Recruitment</h4>
+<p><code>nbRecruitment</code> counts, for every whole bin, the electrodes with at least one spike in it (<code>last</code> stops an electrode being counted twice in one bin). <code>nbRecruit</code> finds runs of consecutive bins at or above the requirement, then moves the pointers <code>i</code>, <code>j</code> through the pooled train to find the first and last spike inside the run: the network burst spans those two spikes.</p>
+<pre class="code" data-fn="nbRecruitment"></pre>
+<pre class="code" data-fn="nbRecruit"></pre>
+<h4>Common steps</h4>
+<p><code>nbMerge</code> sorts a method's network bursts by start and merges any that overlap or touch. <code>nbDescribe</code> uses binary searches on the pooled train (<code>nbLower</code>, <code>nbUpper</code>) to count the spikes and distinct electrodes in each. <code>nbSummary</code> computes the statistics of the table, and <code>nbAgreement</code> the percentage of one method's network bursts that overlap at least one of another's.</p>
+<pre class="code" data-fn="nbMerge"></pre>
+<pre class="code" data-fn="nbLower"></pre>
+<pre class="code" data-fn="nbUpper"></pre>
+<pre class="code" data-fn="nbDescribe"></pre>
+<pre class="code" data-fn="nbSummary"></pre>
+<pre class="code" data-fn="nbAgreement"></pre>
+</section>
+
+<!-- ================================================================ -->
+<section id="corr">
+<h2>9 · Correlation between electrodes</h2>
+<h3>Using it</h3>
+<ul>
+  <li><b>Well</b>: the well shown in the matrix and the distance plot; the table below has every recorded well. Click a row of the table to show that well.</li>
+  <li><b>STTC window ±Δt</b>: how close in time two spikes must be to count as "together" (default 10 ms).</li>
+  <li><b>Spikes</b>: all spikes, or only those outside the network bursts of one method of the Network bursts panel (with that panel's parameters).</li>
+  <li><b>Jitter</b> and <b>Surrogates</b>: the significance test. Each spike is moved at random by up to ± the jitter (default 50 ms), 19 times; a pair is correlated when its real STTC beats all 19.</li>
+  <li><b>Matrix colours</b>: the same 0–1 scale for every well (to compare), or up to the largest STTC of the well (to see its structure).</li>
+  <li>The matrix shows the STTC of every pair above the diagonal and the correlated pairs below it; the plot shows STTC against the distance between the electrodes, with the median at each distance. Hover for the values; click a matrix cell to select an electrode, whose pairs are then outlined and ringed. <b>Export pairs (CSV)</b> saves every pair of every well.</li>
+  <li>The period and the active electrodes are those of Firing statistics. The computation can take a few seconds; it runs in the background while the panel is open, and the subtitle shows its progress. A collapsed panel computes nothing.</li>
+</ul>
+<h3>Definitions</h3>
+<div class="defs" data-info="sttc crSig crBursts crMatrix crDist crStats"></div>
+<h3>The code</h3>
+<p><b>Input</b> (page function <code>crState</code>): for each recorded well, the spike trains of its active electrodes over the Firing statistics period, their positions (electrode row and column), and, if chosen, the network bursts of one method as a list of <code>[start, end]</code>. <code>crWell</code> does everything for one well; the page runs the same steps through <code>crWellSteps</code>, a generator that pauses after the real STTC and after each surrogate, so that the page can show its progress and stay responsive.</p>
+<pre class="code" data-fn="crWellSteps"></pre>
+<pre class="code" data-fn="crWell"></pre>
+<h4>The STTC of one pair</h4>
+<p><code>crProp(x, y, dt)</code> gives <i>P<sub>A</sub></i>: for each spike of <code>x</code> it moves a pointer <code>j</code> through <code>y</code> to the first spike not earlier than <i>t</i> − Δ<i>t</i>, then checks whether that spike is within <i>t</i> + Δ<i>t</i>. Both trains are sorted, so the pointer only moves forward: one pass over both trains.</p>
+<pre class="code" data-fn="crProp"></pre>
+<p><code>crTiling</code> gives <i>T<sub>A</sub></i>. <code>crUnion</code> turns the spikes into windows [<i>t</i> − Δ<i>t</i>, <i>t</i> + Δ<i>t</i>] clipped to the period and merges those that overlap, so time covered by two windows counts once. Their total length, minus the part inside left-out network bursts (<code>crOverlap</code>, another two-pointer pass), is divided by the time analysed.</p>
+<pre class="code" data-fn="crUnion"></pre>
+<pre class="code" data-fn="crOverlap"></pre>
+<pre class="code" data-fn="crTiling"></pre>
+<p><code>crSttc</code> combines the four fractions; <code>crAll</code> computes the tiling of every train once and the STTC of every pair, in the order (0,1), (0,2) … (1,2) …, as a flat array.</p>
+<pre class="code" data-fn="crSttc"></pre>
+<pre class="code" data-fn="crAll"></pre>
+<h4>Network bursts left out</h4>
+<p><code>crOutside</code> drops the spikes inside any [start, end] (bounds included). Both lists are sorted, so the pointer <code>j</code> into the network bursts only moves forward.</p>
+<pre class="code" data-fn="crOutside"></pre>
+<h4>Surrogates</h4>
+<p><code>crRng</code> is a small random-number generator (mulberry32) started from a fixed seed: the same seed gives the same numbers, so the result does not change from one run to the next, and the Python version (<code>python/correlation.py</code>) can draw exactly the same numbers. <code>&gt;&gt;&gt; 0</code> keeps a number as an unsigned 32-bit integer and <code>Math.imul</code> multiplies as 32-bit integers. <code>crJitter</code> moves every spike by up to ±<i>w</i>, reflects the ones that leave the period back into it, and sorts the result. In <code>crWellSteps</code>, <code>mx</code> keeps, for every pair, the largest STTC of the surrogates so far; a pair is correlated when its real STTC is larger.</p>
+<pre class="code" data-fn="crRng"></pre>
+<pre class="code" data-fn="crJitter"></pre>
+<h4>Summaries</h4>
+<p><code>crSummary</code> gives the values of the table: number of pairs, median and mean STTC, percentage of correlated pairs among those tested, and the medians of neighbours and of distant pairs. <code>crByDistance</code> groups the pairs by distance rounded to the nearest spacing, for the line of the distance plot.</p>
+<pre class="code" data-fn="crSummary"></pre>
+<pre class="code" data-fn="crByDistance"></pre>
+</section>
+
+<!-- ================================================================ -->
+<section id="cmp">
+<h2>10 · Multi-recording analysis</h2>
+<h3>Using it</h3>
+<ul>
+  <li><b>Add .spk files…</b> opens more recordings (each in its own tab, with default parameters); tick the recordings to compare.</li>
+  <li>If the ticked recordings were analysed with different parameters, a warning lists the differences and offers to <b>re-analyse all with the default parameters</b>.</li>
+  <li><b>Wells</b>: one well, or all wells together. <b>Measures</b> and <b>Radial scale</b> apply to the network-burst spider plot.</li>
+  <li>Three spider plots: <b>Network bursts per method</b> (count, rate and median duration for each method), <b>Firing per recording</b> (network firing rate, mean electrode rate, active electrodes) and <b>Correlation per recording</b> (median STTC, correlated pairs, neighbours' STTC). Their values are in the tables below. The correlation of each recording is computed in the background when it is first needed; its row shows "…" until it is ready.</li>
+</ul>
+<h3>Definitions</h3>
+<div class="defs" data-info="cmp cmpFiring cmpCorr"></div>
+<h3>The code</h3>
+<p><code>nbCompare(res, T, well)</code> takes one recording's network-burst results (one entry per well) and returns, per method, the count, the rate per minute and the median duration in ms. For all wells (<code>"*"</code>) counts are summed and durations pooled before the median.</p>
+<pre class="code" data-fn="nbCompare"></pre>
+<p><code>firingCompare(R, el, T, well)</code> uses the per-electrode results of Firing statistics (<code>el</code>): the network rate is all spikes of the recorded electrodes over <i>T</i>; the mean electrode rate and its SD are over the active electrodes.</p>
+<pre class="code" data-fn="firingCompare"></pre>
+<p><code>corrCompare(res, well)</code> takes one recording's correlation results (one entry per well) and summarises the pairs of one well, or of all wells pooled, with <code>crSummary</code>; <code>active</code> is the number of active electrodes.</p>
+<pre class="code" data-fn="corrCompare"></pre>
+</section>
+
+<!-- ================================================================ -->
+<section id="verify">
+<h2>11 · Verification and Python versions</h2>
+<p>Every computation of the page has an independent Python version in <code>python/</code>, and the scripts in <code>verification/</code> check that both give the same results:</p>
+<table class="tt">
+  <thead><tr><th>What</th><th>Reference</th><th>Scripts</th></tr></thead>
+  <tbody>
+    <tr><td>Python reader</td><td>Axion Data Export Tool (<code>.nex</code>) and Axion's MATLAB loader</td><td><code>compare_with_nex.py</code>, <code>export_with_axion_loader.m</code> + <code>compare_with_axion_loader.py</code></td></tr>
+    <tr><td>Browser reader (<code>parseSpk</code>)</td><td>Python reader <code>python/axion_spk.py</code></td><td><code>dump_browser_parser.js</code> + <code>compare_browser_parser.py</code></td></tr>
+    <tr><td>Firing statistics</td><td><code>python/firing_stats.py</code></td><td><code>dump_page_stats.js</code> + <code>compare_firing_stats.py</code></td></tr>
+    <tr><td>Network bursts</td><td><code>python/network_bursts.py</code></td><td><code>dump_page_nb.js</code> + <code>compare_network_bursts.py</code></td></tr>
+    <tr><td>Correlation (STTC)</td><td><code>python/correlation.py</code></td><td><code>dump_page_corr.js</code> + <code>compare_correlation.py</code></td></tr>
+  </tbody>
+</table>
+<p>The <code>dump_*.js</code> scripts run the page's own functions in Node (the blocks between <code>STATS-BEGIN</code>/<code>STATS-END</code>, <code>NB-BEGIN</code>/<code>NB-END</code> and <code>CR-BEGIN</code>/<code>CR-END</code> in <code>js/analysis.js</code>), so what is checked is exactly the code shown above. The results are in <code>verification/README.md</code>. The next analysis step, PCA and spike sorting, is described in <code>docs/pca_spike_sorting.md</code>.</p>
+</section>
+
+<!-- ================================================================ -->
+<section id="index">
+<h2>12 · Index of functions</h2>
+<p>Every function of <code>js/analysis.js</code>, with the section that explains it.</p>
+<div id="fnIndex"></div>
+<div id="extraDefs"></div>
+</section>
+
+<!-- ================================================================ -->
+<section id="jsfn">
+<h2>13 · Built-in JavaScript functions</h2>
+<p>The functions and objects that JavaScript itself provides, as used in the code above. In the code boxes they are underlined with dots: hover, tap or focus one (<kbd>Tab</kbd>) to see this explanation in place.</p>
+<dl id="jsGloss" class="gloss"></dl>
+</section>
+
+</main>
+</div>
+<div id="jsTip" role="dialog" aria-label="Built-in JavaScript function" hidden></div>
+
+<script src="js/spk_reader.js"></script>
+<script src="js/analysis.js"></script>
+<script src="js/info.js"></script>
+<script src="js/js_glossary.js"></script>
+<script>
+"use strict";
+/* Fills the tutorial: definition boxes from INFO (js/info.js), code boxes from the loaded functions. */
+{
+  const FN = { parseSpk, crc32, prepare, parseSettings, median, lowerBound, upperBound, windowCounts, readSpike, alignIndex, waveStats, waveMeasures,
+    quantileSorted, sampleSD, binCounts, electrodeStats, isiHistogram, autocorrelogram, nbRequired, nbPooled, nbIsinValues, nbIsin, nbSingle, nbGroup,
+    nbRecruitment, nbRecruit, nbMerge, nbLower, nbUpper, nbDescribe, nbSummary, nbAgreement, nbIsinHist, nbValley, nbWell,
+    crRng, crOutside, crJitter, crUnion, crOverlap, crTiling, crProp, crSttc, crAll, crWellSteps, crWell, crSummary, crByDistance, nbCompare, firingCompare, corrCompare };
+  const esc = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+  // light syntax colouring (comments, strings, keywords, numbers) and popups on built-in JavaScript functions
+  const TOK = /(\/\*[\s\S]*?\*\/|\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\b((?:Math|Array|Object|String|Float64Array|Int32Array|Uint32Array)\.\w+)\b|\b(function|const|let|return|if|else|for|while|do|of|in|new|break|continue|throw|try|catch|yield|true|false|null|undefined)\b|\b(Float64Array|Float32Array|Int32Array|Uint32Array|Uint8Array|DataView|TextDecoder|Map|Set|Error|Date|NaN|Infinity)\b|\.([A-Za-z_]\w*)\b|\b(0x[0-9a-fA-F]+|\d+(?:\.\d+)?(?:e-?\d+)?)\b/g;
+  const gKey = k => JS_GLOSSARY[k] ? k : JS_GLOSSARY_ALIAS[k] || null;
+  const nat = (key, text) => `<span class="nat" tabindex="0" role="button" aria-haspopup="dialog" data-js="${key}">${esc(text)}</span>`;
+  const seen = new Set();
+  const colour = src => { let out = "", last = 0;
+    src.replace(TOK, (m, com, str, stat, kw, glob, mem, num, at) => {
+      out += esc(src.slice(last, at)); last = at + m.length;
+      let k;
+      if (com) out += `<span class="c">${esc(m)}</span>`;
+      else if (str) out += `<span class="s">${esc(m)}</span>`;
+      else if (stat) out += (k = gKey(stat)) ? (seen.add(k), nat(k, m)) : esc(m);
+      else if (kw) out += `<span class="k">${esc(m)}</span>`;
+      else if (glob) out += (k = gKey(glob)) ? (seen.add(k), nat(k, m)) : esc(m);
+      else if (mem) out += "." + ((k = gKey("." + mem)) ? (seen.add(k), nat(k, mem)) : esc(mem));
+      else out += `<span class="n">${esc(m)}</span>`;
+      return m; });
+    return out + esc(src.slice(last)); };
+  const where = {};
+  for (const pre of document.querySelectorAll("pre.code[data-fn]")) {
+    const name = pre.dataset.fn, f = FN[name]; if (!f) { pre.textContent = `(${name} not found)`; continue; }
+    const sec = pre.closest("section");
+    if (!where[name]) where[name] = sec;
+    pre.id = "fn-" + name;
+    pre.innerHTML = `<span class="fname">${name}</span><code>${colour(f.toString())}</code>`;
+  }
+  // definition boxes, in the order given; every INFO key not placed is listed at the end so none is lost
+  const used = new Set();
+  const defBox = key => { const [title, html] = INFO[key]; used.add(key); return `<article class="def" id="def-${key}"><h4>${title}</h4>${html}</article>`; };
+  for (const d of document.querySelectorAll(".defs[data-info]")) d.innerHTML = d.dataset.info.split(/\s+/).filter(k => INFO[k]).map(defBox).join("");
+  const rest = Object.keys(INFO).filter(k => !used.has(k));
+  if (rest.length) document.getElementById("extraDefs").innerHTML = `<h3>Other definitions</h3><div class="defs">${rest.map(defBox).join("")}</div>`;
+  // index of functions
+  document.getElementById("fnIndex").innerHTML = `<table class="tt small"><thead><tr><th>Function</th><th>Section</th></tr></thead><tbody>` +
+    Object.keys(FN).filter(n => n !== "parseSpk" && n !== "crc32").map(n => {
+      const s = where[n], h = s ? s.querySelector("h2").textContent : "–";
+      return `<tr><td><a href="#fn-${n}"><code>${n}</code></a></td><td>${s ? `<a href="#${s.id}">${esc(h)}</a>` : h}</td></tr>`; }).join("") + `</tbody></table>`;
+  // popups on built-in functions: hover or focus shows it, click or Enter pins it, Escape or a click elsewhere closes it
+  const MDN = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/";
+  const tip = document.getElementById("jsTip"); let cur = null, pinned = false, hideT = 0;
+  const show = el => { clearTimeout(hideT); const [sig, html, path] = JS_GLOSSARY[el.dataset.js];
+    tip.innerHTML = `<div class="sig">${esc(sig)}</div><p>${html}</p><a href="${MDN + path}" target="_blank" rel="noopener">MDN reference ↗</a>`;
+    tip.hidden = false; cur = el; el.setAttribute("aria-expanded", "true");
+    const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+    let x = Math.min(Math.max(8, r.left), innerWidth - w - 8), y = r.bottom + 6; if (y + h > innerHeight - 8) y = Math.max(8, r.top - h - 6);
+    tip.style.left = x + "px"; tip.style.top = y + "px"; };
+  const hide = () => { tip.hidden = true; pinned = false; if (cur) cur.setAttribute("aria-expanded", "false"); cur = null; };
+  const later = () => { if (!pinned) { clearTimeout(hideT); hideT = setTimeout(hide, 200); } };
+  document.addEventListener("mouseover", e => { const el = e.target.closest(".nat"); if (el && !pinned) show(el); else if (e.target.closest("#jsTip")) clearTimeout(hideT); });
+  document.addEventListener("mouseout", e => { if (e.target.closest(".nat, #jsTip")) later(); });
+  document.addEventListener("focusin", e => { const el = e.target.closest(".nat"); if (el) { pinned = false; show(el); } });
+  document.addEventListener("focusout", e => { if (e.target.closest(".nat") && !tip.contains(e.relatedTarget)) later(); });
+  document.addEventListener("click", e => { const el = e.target.closest(".nat");
+    if (el) { if (pinned && cur === el) hide(); else { show(el); pinned = true; } } else if (!e.target.closest("#jsTip")) hide(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !tip.hidden) { const el = cur; hide(); if (el) el.focus(); }
+    else if ((e.key === "Enter" || e.key === " ") && e.target.closest(".nat")) { e.preventDefault(); show(e.target); pinned = true; } });
+  addEventListener("scroll", () => { if (!tip.hidden) { if (pinned && cur) show(cur); else hide(); } }, { passive: true });
+  // glossary: every built-in function that appears in the code boxes, alphabetically
+  const gname = k => k.replace(/^\./, "").replace(/^TypedArray/, "Float64Array");
+  document.getElementById("jsGloss").innerHTML = [...seen].sort((a, b) => gname(a).localeCompare(gname(b))).map(k => { const [sig, html, path] = JS_GLOSSARY[k];
+    return `<div class="gl"><dt><code>${esc(sig)}</code></dt><dd>${html} <a href="${MDN + path}" target="_blank" rel="noopener">MDN ↗</a></dd></div>`; }).join("");
+  // theme, as in the pipeline
+  document.getElementById("themeBtn").addEventListener("click", () => {
+    const r = document.documentElement, dark = r.dataset.theme ? r.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    r.dataset.theme = dark ? "light" : "dark";
+  });
+  // contents: always visible (a side column on wide windows, a bar under the header on narrow ones); the current section is highlighted
+  const links = new Map([...document.querySelectorAll(".toc ol a")].map(a => [a.getAttribute("href").slice(1), a]));
+  const toc = document.getElementById("toc"), tog = document.getElementById("tocTog"), tocCur = document.getElementById("tocCur");
+  const setOpen = o => { toc.classList.toggle("open", o); tog.setAttribute("aria-expanded", String(o)); };
+  tog.addEventListener("click", () => setOpen(!toc.classList.contains("open")));
+  for (const a of links.values()) a.addEventListener("click", () => setOpen(false));
+  document.addEventListener("click", e => { if (!toc.contains(e.target)) setOpen(false); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && toc.classList.contains("open")) { setOpen(false); tog.focus(); } });
+  const mark = id => { for (const a of links.values()) { a.classList.remove("on"); a.removeAttribute("aria-current"); }
+    const a = links.get(id); if (a) { a.classList.add("on"); a.setAttribute("aria-current", "true"); tocCur.textContent = a.textContent; } };
+  const io = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) mark(e.target.id); }, { rootMargin: "-20% 0px -70% 0px" });
+  mark("intro");
+  // the header's height, so the contents sit just under it
+  const top = document.querySelector(".topbar");
+  new ResizeObserver(() => document.documentElement.style.setProperty("--topbar-h", top.offsetHeight + "px")).observe(top);
+  for (const id of links.keys()) { const s = document.getElementById(id); if (s) io.observe(s); }
+}
+</script>
+</body>
+</html>

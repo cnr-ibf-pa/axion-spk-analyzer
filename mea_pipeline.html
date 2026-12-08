@@ -13,6 +13,7 @@
   <span class="file" id="fname">No file loaded</span>
   <span class="spacer"></span>
   <label class="btn" for="fileIn">Open .spk…<input type="file" id="fileIn" accept=".spk" multiple></label>
+  <a class="btn" href="tutorial.html" target="_blank" rel="noopener" title="How to use the page, every definition and the analysis code explained (opens in a new tab)">Tutorial</a>
   <button id="themeBtn" title="Switch light / dark">Theme</button>
 </header>
 <nav class="tabs" id="tabs" role="tablist" aria-label="Open recordings and comparison"></nav>
@@ -202,6 +203,32 @@
       </div>
     </div>
 
+    <div class="card" id="crCard">
+      <div class="toolbar">
+        <h3>Correlation between electrodes</h3><span class="grow"></span>
+        <label>Well <select id="crWell"></select></label>
+        <button id="crCsv">Export pairs (CSV)</button>
+      </div>
+      <div class="sub" id="crSub"></div>
+      <div class="fsparams">
+        <label>STTC window ±Δt<input id="crDt" type="number" value="10" min="0.1" step="1"> ms <button class="ib" data-info="sttc" aria-label="About the STTC">i</button></label>
+        <label>Spikes <select id="crSpikes"><option value="all" selected>All spikes</option><option value="isin">Outside network bursts (ISI_N)</option><option value="group">Outside network bursts (burst grouping)</option><option value="recruit">Outside network bursts (recruitment)</option></select> <button class="ib" data-info="crBursts" aria-label="About leaving out network bursts">i</button></label>
+        <label>Jitter ±<input id="crJit" type="number" value="50" min="1" step="10"> ms</label>
+        <label>Surrogates<input id="crSur" type="number" value="19" min="0" max="999" step="1"> <button class="ib" data-info="crSig" aria-label="About the significance test">i</button></label>
+        <label>Matrix colours <select id="crScale"><option value="fixed" selected>0 – 1, same for every well</option><option value="well">0 – largest STTC of the well</option></select></label>
+      </div>
+      <div class="crgrid">
+        <div><h4>STTC of every pair <button class="ib" data-info="crMatrix" aria-label="About the matrix">i</button></h4><canvas id="crMat" aria-label="Matrix of the STTC of every pair of active electrodes of the well"></canvas>
+          <div class="legend" id="crLegend"></div></div>
+        <div><h4>STTC against distance <button class="ib" data-info="crDist" aria-label="About STTC against distance">i</button></h4><canvas id="crDist" aria-label="STTC of every pair against the distance between the two electrodes"></canvas>
+          <div class="legend"><span><span class="sw" style="background:var(--accent);border-radius:50%"></span> correlated pair</span><span><span class="sw" style="background:var(--muted);border-radius:50%;opacity:.6"></span> not correlated</span><span><span class="sw" style="background:var(--ink);height:2px;border:0"></span> median per distance</span></div></div>
+      </div>
+      <div class="fsblock">
+        <div class="toolbar"><h4 style="margin:0">Correlation per well <button class="ib" data-info="crStats" aria-label="About the correlation per well">i</button></h4></div>
+        <div class="tscroll" style="margin-top:6px"><table class="st" id="crTable"><thead></thead><tbody></tbody></table></div>
+      </div>
+    </div>
+
     <details class="card">
       <summary>Recording details</summary>
       <div class="kv" id="info"></div>
@@ -226,9 +253,11 @@
         <div class="spiders"> <!-- the two spider plots side by side; their tables below -->
   <div><h4>Network bursts per method</h4><canvas id="cmpSpider" aria-label="Spider plot: count, rate and median duration of network bursts per detection method, one outline per recording"></canvas></div>
   <div><h4>Firing per recording <button class="ib" data-info="cmpFiring" aria-label="About the firing comparison">i</button></h4><canvas id="cmpSpiderF" aria-label="Spider plot: network firing rate, mean electrode firing rate and number of active electrodes, one outline per recording"></canvas></div>
+  <div><h4>Correlation per recording <button class="ib" data-info="cmpCorr" aria-label="About the correlation comparison">i</button></h4><canvas id="cmpSpiderC" aria-label="Spider plot: median STTC, correlated pairs and median STTC of neighbouring electrodes, one outline per recording"></canvas></div>
         </div>
         <div><h4>Network bursts: values</h4><div class="tscroll"><table class="st" id="cmpTable"></table></div><p class="sub" id="cmpNote" style="margin-top:8px"></p></div>
         <div><h4>Firing per recording: values</h4><div class="tscroll"><table class="st" id="cmpTableF"></table></div><p class="sub" id="cmpNoteF" style="margin-top:8px"></p></div>
+        <div><h4>Correlation per recording: values</h4><div class="tscroll"><table class="st" id="cmpTableC"></table></div><p class="sub" id="cmpNoteC" style="margin-top:8px"></p></div>
       </div>
     </div>
   </section>
@@ -237,6 +266,7 @@
 <dialog id="infoDlg" aria-labelledby="infoTitle"><button id="infoClose" aria-label="Close">✕</button><h3 id="infoTitle"></h3><div id="infoBody"></div></dialog>
 <script src="js/spk_reader.js"></script>
 <script src="js/analysis.js"></script>
+<script src="js/info.js"></script>
 <script src="js/mea_pipeline.js"></script>
 </body>
 </html>

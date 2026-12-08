@@ -69,3 +69,19 @@ Checked on 2026-11-11:
 - Every network burst has the same start, end, spike count and electrode count (exact equality).
 - The ISI_N histograms are identical, and the proposed valley threshold is the same.
 - Summaries and agreement percentages agree to ≤ 5·10⁻¹⁶ relative.
+
+## Correlation between electrodes (mea_pipeline.html vs correlation.py)
+
+`node dump_page_corr.js .. recording.spk /tmp/corr.json [exclude]`, then `python3 compare_correlation.py recording.spk /tmp/corr.json [exclude]`. `exclude` is `all` (default) or `isin` / `group` / `recruit` to leave out the network bursts of that method. The Node script runs the page's own parser and the STATS, NB and CR blocks of `js/analysis.js` with the panel's default parameters (STTC ±10 ms, 19 surrogates jittered by ±50 ms, seed 1). `python/correlation.py` is written independently with numpy (`searchsorted` instead of the page's pointer walks) and draws the same random numbers (mulberry32), so the surrogates are identical too.
+
+Checked on 2026-12-03:
+
+| Recording / spikes | Pairs | Correlated pairs | Result |
+|---|---|---|---|
+| test file `DIV98_PTX`, all spikes | 903 (well B2; A2 has one active electrode) | 472 | identical |
+| test file `DIV98_PTX`, outside recruitment network bursts | 903 | 82 | identical |
+
+- Every pair has the same STTC, largest surrogate STTC and distance (largest absolute difference 1.8·10⁻¹⁵) and the same correlated / not correlated decision.
+- The per-well summaries (median, mean, % correlated, neighbours, distant) agree to the same precision.
+- Separately, the STTC formula was checked against a brute-force version (coincidences by comparing every pair of spikes, tiling by sampling the period on a 200,000-point grid) on 15 random pairs of trains with and without left-out intervals: the differences, 3·10⁻⁵ at most, are the grid's resolution.
+

@@ -17,11 +17,13 @@
  *   Net. bursts   NB_METHODS, nbRequired, nbPooled, nbIsinValues, nbIsin, nbSingle, nbGroup,
  *                 nbRecruitment, nbRecruit, nbMerge, nbLower, nbUpper, nbDescribe, nbSummary,
  *                 nbAgreement, nbIsinHist, nbValley, nbWell                   (NB block)
- *   Comparison    nbCompare, firingCompare
+ *   Correlation   crRng, crOutside, crJitter, crUnion, crOverlap, crTiling, crProp, crSttc, crAll,
+ *                 crWellSteps, crWell, crSummary, crByDistance                            (CR block)
+ *   Comparison    nbCompare, firingCompare, corrCompare
  *
- * The STATS and NB blocks are also run in Node by verification/dump_page_stats.js
- * and verification/dump_page_nb.js, and checked against python/firing_stats.py
- * and python/network_bursts.py.
+ * The STATS, NB and CR blocks are also run in Node by verification/dump_page_stats.js,
+ * verification/dump_page_nb.js and verification/dump_page_corr.js, and checked against
+ * python/firing_stats.py, python/network_bursts.py and python/correlation.py.
  * ===================================================================== */
 
 /* ---------------------------------------------------------------------
@@ -277,6 +279,88 @@ function nbWell(trains, a, T, p) {
 /* NB-END */
 
 /* ---------------------------------------------------------------------
+ * Correlation between electrodes
+ * --------------------------------------------------------------------- */
+/* CR-BEGIN: correlation between electrodes, pure functions (also run in Node by verification/compare_correlation.py)
+ * Spike time tiling coefficient (STTC, Cutts & Eglen 2014) of every pair of active electrodes of a well, in the period
+ * [a, a + T], optionally leaving out the time and the spikes inside network bursts (ex: sorted, disjoint [start, end]).
+ * Significance: each train is jittered (every spike moved by a uniform amount in ±w, reflected at the period's edges);
+ * a pair is correlated when its STTC is larger than in every one of K jittered surrogates (one-sided p <= 1/(K+1)). */
+function crRng(seed) { // mulberry32: reproducible uniform numbers in [0, 1), the same sequence in python/correlation.py
+  let s = seed >>> 0;
+  return () => { s = (s + 0x6D2B79F5) >>> 0; let z = s; z = Math.imul(z ^ (z >>> 15), z | 1); z ^= z + Math.imul(z ^ (z >>> 7), z | 61); return ((z ^ (z >>> 14)) >>> 0) / 4294967296; };
+}
+function crOutside(t, ex) { // spikes not inside any interval of ex (bounds included, as for the spikes of a network burst)
+  if (!ex.length) return t; const out = []; let j = 0;
+  for (const x of t) { while (j < ex.length && ex[j][1] < x) j++; if (!(j < ex.length && ex[j][0] <= x)) out.push(x); }
+  return Float64Array.from(out);
+}
+function crJitter(t, w, a, T, rnd) { // every spike moved by u·w, u uniform in [-1, 1), reflected into [a, a + T]; sorted
+  const b = a + T, o = new Float64Array(t.length);
+  for (let i = 0; i < t.length; i++) { let x = t[i] + (2 * rnd() - 1) * w; if (x < a) x = 2 * a - x; if (x > b) x = 2 * b - x; o[i] = Math.min(b, Math.max(a, x)); }
+  return o.sort();
+}
+function crUnion(t, dt, a, b) { // the intervals [x - dt, x + dt] of the sorted times t, clipped to [a, b] and merged
+  const out = [];
+  for (const x of t) { const lo = Math.max(a, x - dt), hi = Math.min(b, x + dt); if (hi <= lo) continue; const l = out[out.length - 1];
+    if (l && lo <= l[1]) { if (hi > l[1]) l[1] = hi; } else out.push([lo, hi]); }
+  return out;
+}
+function crOverlap(p, q) { // total length of the intersection of two sorted lists of disjoint intervals
+  let i = 0, j = 0, s = 0;
+  while (i < p.length && j < q.length) { const lo = Math.max(p[i][0], q[j][0]), hi = Math.min(p[i][1], q[j][1]); if (hi > lo) s += hi - lo; if (p[i][1] < q[j][1]) i++; else j++; }
+  return s;
+}
+function crTiling(t, dt, a, T, ex) { // T_A: fraction of the analysed time (period minus ex) within ±dt of a spike of t
+  const u = crUnion(t, dt, a, a + T); let L = 0, E = 0; for (const [lo, hi] of u) L += hi - lo; for (const [lo, hi] of ex) E += hi - lo;
+  return T - E > 0 ? (L - crOverlap(u, ex)) / (T - E) : NaN;
+}
+function crProp(x, y, dt) { // P_A: fraction of the spikes of x with a spike of y within ±dt (|x - y| <= dt)
+  if (!x.length) return NaN; let j = 0, n = 0;
+  for (const v of x) { while (j < y.length && y[j] < v - dt) j++; if (j < y.length && y[j] <= v + dt) n++; }
+  return n / x.length;
+}
+function crSttc(pa, pb, ta, tb) { // ½ [(P_A − T_B) / (1 − P_A T_B) + (P_B − T_A) / (1 − P_B T_A)]; undefined (NaN) when a denominator is 0
+  const d1 = 1 - pa * tb, d2 = 1 - pb * ta; return d1 > 0 && d2 > 0 ? 0.5 * ((pa - tb) / d1 + (pb - ta) / d2) : NaN;
+}
+function crAll(tr, dt, a, T, ex) { // STTC of every pair (i < j) of the trains tr, in pair order
+  const n = tr.length, ti = tr.map(t => crTiling(t, dt, a, T, ex)), out = new Float64Array(n * (n - 1) / 2); let k = 0;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) out[k++] = crSttc(crProp(tr[i], tr[j], dt), crProp(tr[j], tr[i], dt), ti[i], ti[j]);
+  return out;
+}
+function* crWellSteps(trains, pos, a, T, p, ex) { // crWell one surrogate at a time: yields the fraction done, returns the result
+  // trains: [{ c, t }] active electrodes of the well; pos: [row, col] of each on the well's grid (electrode spacings)
+  // p: { dt, jitter, nSur, seed } (s, s, count); ex: network bursts left out, or []
+  const tr = trains.map(x => crOutside(x.t, ex)), obs = crAll(tr, p.dt, a, T, ex), n = tr.length;
+  const mx = new Float64Array(obs.length).fill(-Infinity), rnd = crRng(p.seed);
+  for (let s = 0; s < p.nSur; s++) {
+    yield s / p.nSur;
+    const sur = crAll(tr.map(t => crOutside(crJitter(t, p.jitter, a, T, rnd), ex)), p.dt, a, T, ex);
+    for (let k = 0; k < sur.length; k++) if (sur[k] > mx[k]) mx[k] = sur[k];   // NaN surrogates are skipped
+  }
+  const pairs = []; let k = 0;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++, k++) {
+    const v = obs[k], m = p.nSur && mx[k] > -Infinity ? mx[k] : NaN;
+    pairs.push({ i, j, a: trains[i].c, b: trains[j].c, dist: Math.hypot(pos[i][0] - pos[j][0], pos[i][1] - pos[j][1]), sttc: v, nullMax: m,
+      sig: Number.isFinite(v) && Number.isFinite(m) && v > m });
+  }
+  return { n, electrodes: trains.map(x => x.c), spikes: tr.map(t => t.length), pairs, summary: crSummary(pairs) };
+}
+function crWell(trains, pos, a, T, p, ex) { const g = crWellSteps(trains, pos, a, T, p, ex); let r; do r = g.next(); while (!r.done); return r.value; }
+function crSummary(pairs) { // over the pairs with a defined STTC; near: neighbours (distance <= 1.5 spacings, diagonals included)
+  const v = pairs.filter(q => Number.isFinite(q.sttc)), s = Float64Array.from(v, q => q.sttc).sort();
+  const near = Float64Array.from(v.filter(q => q.dist <= 1.5), q => q.sttc).sort(), far = Float64Array.from(v.filter(q => q.dist >= 4), q => q.sttc).sort();
+  const tested = v.filter(q => Number.isFinite(q.nullMax));
+  return { pairs: v.length, median: quantileSorted(s, .5), mean: v.length ? s.reduce((x, y) => x + y, 0) / v.length : NaN,
+    pctSig: tested.length ? 100 * tested.filter(q => q.sig).length / tested.length : NaN, near: quantileSorted(near, .5), far: quantileSorted(far, .5) };
+}
+function crByDistance(pairs) { // median STTC per distance rounded to the nearest spacing: [{ d, n, median }]
+  const g = new Map(); for (const q of pairs) if (Number.isFinite(q.sttc)) { const d = Math.round(q.dist); if (!g.has(d)) g.set(d, []); g.get(d).push(q.sttc); }
+  return [...g.keys()].sort((x, y) => x - y).map(d => ({ d, n: g.get(d).length, median: quantileSorted(Float64Array.from(g.get(d)).sort(), .5) }));
+}
+/* CR-END */
+
+/* ---------------------------------------------------------------------
  * Comparison between recordings
  * --------------------------------------------------------------------- */
 function nbCompare(res, T, well) { // {method: {n, rate, dur}} in one well, or over all wells ("*": counts summed, durations pooled)
@@ -297,4 +381,10 @@ function firingCompare(R, el, T, well) { // firing of one well, or of all record
   let N = 0; for (const c of cs) N += el[c].N;
   const r = cs.filter(c => el[c].active).map(c => el[c].rate), m = r.length ? r.reduce((s, x) => s + x, 0) / r.length : NaN;
   return { net: N / T, mean: m, sd: r.length >= 2 ? sampleSD(r, m) : NaN, active: r.length, recorded: cs.length };
+}
+
+function corrCompare(res, well) { // correlation of one well, or of all wells ("*": pairs of every well pooled) from crWell results
+  const rs = well === "*" ? [...res.values()] : res.has(well) ? [res.get(well)] : [];
+  if (!rs.length) return { pairs: 0, median: NaN, mean: NaN, pctSig: NaN, near: NaN, far: NaN, active: NaN };
+  return { ...crSummary(rs.flatMap(r => r.pairs)), active: rs.reduce((s, r) => s + r.n, 0) };
 }

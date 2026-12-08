@@ -160,7 +160,7 @@ function wellTip(name) {
 /* ---------- selection ---------- */
 function select(c) {
   if (c === undefined || c < 0 || !F.recorded.has(c)) return;
-  S.sel = c; drawPlate(); drawSelection(); drawRaster(); drawWaveforms(); drawPlayheads(); if (FS.prm) { drawStatsTable(); drawStatCharts(); }
+  S.sel = c; drawPlate(); drawSelection(); drawRaster(); drawWaveforms(); drawPlayheads(); if (FS.prm) { drawStatsTable(); drawStatCharts(); } drawCrCharts();
 }
 function drawSelection() {
   const c = S.sel; if (c < 0) { $("selbar").innerHTML = ""; return; }
@@ -557,8 +557,9 @@ function fsParams() {
   return { activePerMin: num("fsActive", 5, 0), fanoBin: num("fsBin", 1, 0.001), shortIsi: num("fsShort", 1.5, 0) / 1000,
     minIsi: Math.round(num("fsMinIsi", 20, 2)), acgW: num("fsAcgW", 100, 1) / 1000, acgB: num("fsAcgB", 1, 0.08) / 1000 };
 }
-function periodTimes(c) { // spike times of electrode c inside the analysis period, as Float64Array
-  const idx = F.perCh[c], t = F.times, a = FS.a, b = FS.a + FS.T; let lo = 0, hi = idx.length;
+function periodTimes(c) { return timesIn(F, c, FS.a, FS.a + FS.T); } // spike times of electrode c inside the analysis period
+function timesIn(R, c, a, b) { // spike times of electrode c of recording R in [a, b], as Float64Array
+  const idx = R.perCh[c], t = R.times; let lo = 0, hi = idx.length;
   while (lo < hi) { const m = (lo + hi) >> 1; if (t[idx[m]] < a) lo = m + 1; else hi = m; }
   let e = lo; hi = idx.length; while (e < hi) { const m = (e + hi) >> 1; if (t[idx[m]] <= b) e = m + 1; else hi = m; }
   return Float64Array.from(idx.subarray(lo, e), i => t[i]);
@@ -705,73 +706,7 @@ function drawStats() {
   computeNB(); drawNB();
 }
 
-/* ---------- info panels (definitions and equations) ---------- */
-const M = s => `<math display="block">${s}</math>`;
-const INFO = {
-  rate: ["Mean firing rate", `<p>The number of spikes of the electrode in the analysis period divided by the period's length.</p>` + M(`<mi>r</mi><mo>=</mo><mfrac><mi>N</mi><mi>T</mi></mfrac>`) +
-    `<p><i>N</i>: spikes with time in the period [<i>a</i>, <i>a</i> + <i>T</i>]; <i>T</i>: period length in seconds (the recording duration from the file header, or the raster window). Unit: spikes/s (Hz). An unsorted electrode can pick up several neurons, so this is a multi-unit rate.</p>`],
-  active: ["Active electrode", `<p>An electrode is active when its mean firing rate reaches the threshold θ, expressed in spikes per minute (default 5 spikes/min, as in Axion's software).</p>` + M(`<mn>60</mn><mo>·</mo><mi>r</mi><mo>≥</mo><mi>θ</mi>`) +
-    `<p>Well summaries use active electrodes only: silent electrodes would otherwise pull every average towards zero.</p>`],
-  fano: ["Fano factor", `<p>The spike counts in consecutive bins of width Δ (default 1 s) are compared with a Poisson process, whose count variance equals its mean.</p>` + M(`<mi>F</mi><mo>=</mo><mfrac><msup><mi>s</mi><mn>2</mn></msup><mover><mi>n</mi><mo>‾</mo></mover></mfrac><mo>,</mo><mspace width="1em"/><mover><mi>n</mi><mo>‾</mo></mover><mo>=</mo><mfrac><mn>1</mn><mi>K</mi></mfrac><munderover><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>1</mn></mrow><mi>K</mi></munderover><msub><mi>n</mi><mi>k</mi></msub><mo>,</mo><mspace width="1em"/><msup><mi>s</mi><mn>2</mn></msup><mo>=</mo><mfrac><mn>1</mn><mrow><mi>K</mi><mo>−</mo><mn>1</mn></mrow></mfrac><munderover><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>1</mn></mrow><mi>K</mi></munderover><msup><mrow><mo>(</mo><msub><mi>n</mi><mi>k</mi></msub><mo>−</mo><mover><mi>n</mi><mo>‾</mo></mover><mo>)</mo></mrow><mn>2</mn></msup>`) +
-    `<p><i>n<sub>k</sub></i>: spikes in bin <i>k</i> = [<i>a</i> + (<i>k</i>−1)Δ, <i>a</i> + <i>k</i>Δ); <i>K</i> = ⌊<i>T</i>/Δ⌋ whole bins (a final partial bin is left out). F = 1 for Poisson firing, F &gt; 1 for bursty or drifting activity, F &lt; 1 for regular firing. F depends on Δ: compare values computed with the same bin width.</p>`],
-  isi: ["Inter-spike intervals: mean and median", `<p>The intervals between consecutive spikes of the same electrode inside the period:</p>` + M(`<msub><mi>τ</mi><mi>i</mi></msub><mo>=</mo><msub><mi>t</mi><mrow><mi>i</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>−</mo><msub><mi>t</mi><mi>i</mi></msub><mo>,</mo><mspace width="1em"/><mi>i</mi><mo>=</mo><mn>1</mn><mo>…</mo><mi>n</mi><mo>,</mo><mspace width="1em"/><mi>n</mi><mo>=</mo><mi>N</mi><mo>−</mo><mn>1</mn>`) + M(`<mover><mi>τ</mi><mo>‾</mo></mover><mo>=</mo><mfrac><mn>1</mn><mi>n</mi></mfrac><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><msub><mi>τ</mi><mi>i</mi></msub>`) +
-    `<p>The median is the middle interval (the mean of the two middle ones when <i>n</i> is even). Spike times have the resolution of one sample (80 µs at 12.5 kHz). ISI statistics are reported only when <i>n</i> ≥ the minimum number of intervals (default 20); otherwise they show "–".</p>`],
-  cv: ["Coefficient of variation (CV)", `<p>The spread of the intervals relative to their mean.</p>` + M(`<mi>CV</mi><mo>=</mo><mfrac><msub><mi>s</mi><mi>τ</mi></msub><mover><mi>τ</mi><mo>‾</mo></mover></mfrac><mo>,</mo><mspace width="1em"/><msub><mi>s</mi><mi>τ</mi></msub><mo>=</mo><msqrt><mfrac><mn>1</mn><mrow><mi>n</mi><mo>−</mo><mn>1</mn></mrow></mfrac><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><msup><mrow><mo>(</mo><msub><mi>τ</mi><mi>i</mi></msub><mo>−</mo><mover><mi>τ</mi><mo>‾</mo></mover><mo>)</mo></mrow><mn>2</mn></msup></msqrt>`) +
-    `<p>CV = 1 for a Poisson process, CV &lt; 1 for regular firing, CV &gt; 1 for bursting. Slow changes of the rate over the recording also raise the CV, even without bursts: CV2 and LV are insensitive to them.</p>`],
-  cv2: ["CV2 (Holt et al., 1996)", `<p>A local measure: each pair of neighbouring intervals is compared, then the values are averaged.</p>` + M(`<msub><mi>CV</mi><mn>2</mn></msub><mo>=</mo><mfrac><mn>1</mn><mrow><mi>n</mi><mo>−</mo><mn>1</mn></mrow></mfrac><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mrow><mi>n</mi><mo>−</mo><mn>1</mn></mrow></munderover><mfrac><mrow><mn>2</mn><mo>|</mo><msub><mi>τ</mi><mrow><mi>i</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>−</mo><msub><mi>τ</mi><mi>i</mi></msub><mo>|</mo></mrow><mrow><msub><mi>τ</mi><mrow><mi>i</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>+</mo><msub><mi>τ</mi><mi>i</mi></msub></mrow></mfrac>`) +
-    `<p>Ranges from 0 to 2; about 1 for Poisson firing, lower for regular, higher for irregular or bursting firing. Because only neighbouring intervals are compared, slow rate changes do not inflate it. Holt GR, Softky WR, Koch C, Douglas RJ (1996) J Neurophysiol 75:1806–1814.</p>`],
-  lv: ["Local variation (LV, Shinomoto et al., 2003)", `<p>A local measure of irregularity, standard for classifying firing patterns.</p>` + M(`<mi>LV</mi><mo>=</mo><mfrac><mn>3</mn><mrow><mi>n</mi><mo>−</mo><mn>1</mn></mrow></mfrac><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mrow><mi>n</mi><mo>−</mo><mn>1</mn></mrow></munderover><msup><mrow><mo>(</mo><mfrac><mrow><msub><mi>τ</mi><mi>i</mi></msub><mo>−</mo><msub><mi>τ</mi><mrow><mi>i</mi><mo>+</mo><mn>1</mn></mrow></msub></mrow><mrow><msub><mi>τ</mi><mi>i</mi></msub><mo>+</mo><msub><mi>τ</mi><mrow><mi>i</mi><mo>+</mo><mn>1</mn></mrow></msub></mrow></mfrac><mo>)</mo></mrow><mn>2</mn></msup>`) +
-    `<p>LV = 1 for a Poisson process, LV &lt; 1 for regular firing, LV &gt; 1 for bursting; like CV2, it is insensitive to slow rate changes. Shinomoto S, Shima K, Tanji J (2003) Neural Comput 15:2823–2842.</p>`],
-  short: ["Intervals shorter than the limit", `<p>The percentage of intervals shorter than the limit <i>L</i> (default 1.5 ms).</p>` + M(`<mn>100</mn><mo>·</mo><mfrac><mrow><mo>#</mo><mo>{</mo><mi>i</mi><mo>:</mo><msub><mi>τ</mi><mi>i</mi></msub><mo>&lt;</mo><mi>L</mi><mo>}</mo></mrow><mi>n</mi></mfrac>`) +
-    `<p>A single neuron cannot fire again within its refractory period (about 1–2 ms). On an unsorted electrode, short intervals are expected when several neurons are recorded. After spike sorting, the same number becomes a quality measure of each unit (refractory-period violations).</p>`],
-  ratebin: ["Rate bin Δ", `<p>The analysis period [<i>a</i>, <i>a</i> + <i>T</i>] is cut into <i>K</i> whole bins of width Δ (default 1 s); the remainder shorter than Δ at the end is left out:</p>` + M(`<mi>K</mi><mo>=</mo><mo>⌊</mo><mfrac><mi>T</mi><mi>Δ</mi></mfrac><mo>⌋</mo>`) + M(`<msub><mi>n</mi><mi>k</mi></msub><mo>=</mo><mo>#</mo><mo>{</mo><mi>t</mi><mo>:</mo><mi>a</mi><mo>+</mo><mi>k</mi><mi>Δ</mi><mo>≤</mo><mi>t</mi><mo>&lt;</mo><mi>a</mi><mo>+</mo><mo>(</mo><mi>k</mi><mo>+</mo><mn>1</mn><mo>)</mo><mi>Δ</mi><mo>}</mo><mo>,</mo><mspace width="1em"/><mi>k</mi><mo>=</mo><mn>0</mn><mo>…</mo><mi>K</mi><mo>−</mo><mn>1</mn>`) +
-    `<p>The same counts <i>n<sub>k</sub></i> are used twice: the <b>Rate over time</b> chart plots <i>n<sub>k</sub></i>/Δ, and the <b>Fano factor</b> is their variance over their mean. Changing Δ changes both; the mean rate, ISI statistics and autocorrelogram do not depend on it. The Fano factor grows with Δ when the firing is bursty, so values are comparable only at the same Δ. See the <b>i</b> buttons of Rate over time and Fano for their formulas.</p>`],
-  minisi: ["Minimum number of intervals", `<p>The interval statistics of an electrode are computed only when it has enough inter-spike intervals in the period:</p>` + M(`<mi>n</mi><mo>=</mo><mi>N</mi><mo>−</mo><mn>1</mn><mo>≥</mo><msub><mi>n</mi><mtext>min</mtext></msub>`) +
-    `<p><i>N</i>: spikes of the electrode in the period; <i>n</i><sub>min</sub>: this setting (default 20, at least 2). Below it, mean ISI, median ISI, CV, CV2, LV and the % of short intervals are left empty (–) rather than estimated from a handful of intervals, and the electrode is left out of those columns in the well summaries. Spike count, rate, active flag and Fano factor do not depend on it, and the ISI histogram and autocorrelogram of the selected electrode are drawn whatever the number of intervals.</p>`],
-  ratebins: ["Rate over time", `<p>The spike count in consecutive bins of width Δ divided by Δ: a plain histogram, no smoothing.</p>` + M(`<msub><mi>r</mi><mi>k</mi></msub><mo>=</mo><mfrac><msub><mi>n</mi><mi>k</mi></msub><mi>Δ</mi></mfrac>`) +
-    `<p>The same bins are used for the Fano factor. The dashed line is the mean rate <i>r</i>.</p>`],
-  isihist: ["Inter-spike interval histogram", `<p>The fraction of intervals in each bin of a logarithmic axis, 10 bins per decade from 0.1 ms to 100 s; bin <i>k</i> spans</p>` + M(`<mo>[</mo><msup><mn>10</mn><mrow><mo>−</mo><mn>4</mn><mo>+</mo><mi>k</mi><mo>/</mo><mn>10</mn></mrow></msup><mo>,</mo><mspace width="0.3em"/><msup><mn>10</mn><mrow><mo>−</mo><mn>4</mn><mo>+</mo><mo>(</mo><mi>k</mi><mo>+</mo><mn>1</mn><mo>)</mo><mo>/</mo><mn>10</mn></mrow></msup><mo>)</mo><mspace width="0.3em"/><mtext>s</mtext>`) +
-    `<p>A log axis shows intervals over many orders of magnitude. Bursting electrodes give two peaks: short intervals inside bursts and long ones between them. The red dashed line marks the short-interval limit.</p>`],
-  acg: ["Autocorrelogram", `<p>For every spike, the other spikes of the same electrode within ±<i>W</i> (default 100 ms) are counted by their lag, in bins of width <i>b</i> (default 1 ms), and normalised to a rate:</p>` + M(`<mi>A</mi><mo>(</mo><mi>k</mi><mo>)</mo><mo>=</mo><mfrac><mrow><mo>#</mo><mo>{</mo><mo>(</mo><mi>i</mi><mo>,</mo><mi>j</mi><mo>)</mo><mo>:</mo><mi>i</mi><mo>≠</mo><mi>j</mi><mo>,</mo><mspace width="0.2em"/><mi>k</mi><mi>b</mi><mo>≤</mo><mo>|</mo><msub><mi>t</mi><mi>j</mi></msub><mo>−</mo><msub><mi>t</mi><mi>i</mi></msub><mo>|</mo><mo>&lt;</mo><mo>(</mo><mi>k</mi><mo>+</mo><mn>1</mn><mo>)</mo><mi>b</mi><mo>}</mo></mrow><mrow><mn>2</mn><mo>·</mo><mi>N</mi><mo>·</mo><mi>b</mi></mrow></mfrac>`) +
-    `<p>Each pair is counted once at +|lag| and once at −|lag|, so the plot is symmetric; a spike is never paired with itself. The value is the rate of the electrode at a given lag after (or before) one of its spikes; far from 0 it approaches the mean rate (dashed line). A gap near 0 shows refractoriness, a peak at short lags shows bursting, side peaks show rhythmic firing.</p>`],
-  dead: ["Detector limit (shortest measurable interval)", `<p>The page finds the shortest interval between two consecutive spikes of the same electrode over the whole file:</p>` + M(`<msub><mi>τ</mi><mtext>min</mtext></msub><mo>=</mo><munder><mo>min</mo><mrow><mi>e</mi><mo>,</mo><mi>i</mi></mrow></munder><mo>(</mo><msub><mi>t</mi><mrow><mi>e</mi><mo>,</mo><mi>i</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>−</mo><msub><mi>t</mi><mrow><mi>e</mi><mo>,</mo><mi>i</mi></mrow></msub><mo>)</mo>`) +
-    `<p>When the AxIS spike detector runs with "Allow Sample Overlap: false", it does not detect a new spike on an electrode until the cut-out of the previous one has ended (the post-spike duration after the threshold crossing, 2.16 ms in these files). Intervals shorter than that are never recorded, whatever the neurons do. Below τ<sub>min</sub> the ISI histogram and the autocorrelogram are therefore empty by construction (shaded), and the percentage of short intervals is 0. Refractoriness of single neurons can only be judged above this limit, and only after spike sorting.</p>`],
-  wfTtp: ["Trough to next peak", `<p>Measured on the mean waveform of the selected electrode: the average, sample by sample, of the spikes drawn in the panel (those in the raster window, at most the number chosen in the panel, taken evenly through the window), after the alignment chosen in the panel. Only lags covered by at least half of the spikes are used.</p>` + M(`<msub><mi>j</mi><mtext>tr</mtext></msub><mo>=</mo><munder><mrow><mi>arg</mi><mo>⁡</mo><mi>min</mi></mrow><mi>j</mi></munder><mspace width="0.2em"/><mover><mi>w</mi><mo>‾</mo></mover><mo>(</mo><mi>j</mi><mo>)</mo><mo>,</mo><mspace width="1em"/><msub><mi>j</mi><mtext>pk</mtext></msub><mo>=</mo><munder><mrow><mi>arg</mi><mo>⁡</mo><mi>max</mi></mrow><mrow><mi>j</mi><mo>&gt;</mo><msub><mi>j</mi><mtext>tr</mtext></msub></mrow></munder><mspace width="0.2em"/><mover><mi>w</mi><mo>‾</mo></mover><mo>(</mo><mi>j</mi><mo>)</mo><mo>,</mo><mspace width="1em"/><msub><mi>t</mi><mtext>tp</mtext></msub><mo>=</mo><mfrac><mrow><msub><mi>j</mi><mtext>pk</mtext></msub><mo>−</mo><msub><mi>j</mi><mtext>tr</mtext></msub></mrow><msub><mi>f</mi><mi>s</mi></msub></mfrac>`) +
-    `<p><i>j</i>: sample index; <i>f<sub>s</sub></i>: sampling frequency. The next peak is the largest value of the mean after the trough, within the stored cut-out. The time is a whole number of samples (1/<i>f<sub>s</sub></i> = 0.08 ms at 12.5 kHz), with no interpolation. No value is shown when the trough is the last usable sample. On an unsorted electrode the mean can mix several neurons, so this is a property of the average waveform, not of one cell.</p>`],
-  wfNoise: ["Noise SD (detector)", `<p>The noise level is not computed by this page. The AxIS spike detector stores its own estimate of the electrode's noise standard deviation σ with every spike it detects (the field read from the file, in volts). The page shows the median over all the electrode's spikes in the whole file, in µV:</p>` + M(`<mover><mi>σ</mi><mo>~</mo></mover><mo>=</mo><mtext>median</mtext><mo>(</mo><msub><mi>σ</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>σ</mi><mi>N</mi></msub><mo>)</mo><mo>,</mo><mspace width="1em"/><mtext>threshold</mtext><mo>=</mo><mo>±</mo><mi>k</mi><mo>·</mo><mover><mi>σ</mi><mo>~</mo></mover>`) +
-    `<p><i>k</i>: the threshold multiplier stored with the spikes (the detector setting, e.g. 6 × SD). The threshold is drawn as the dashed red lines. The detector's method is listed under recording details (Spike Detector Settings). With an adaptive threshold the estimate changes during the recording (on the test file's electrode B2_15, from 1.8 to 3.5 µV, median 2.1 µV), so the median is shown rather than one spike's value.</p>`],
-  wfSnr: ["Signal-to-noise", `<p>The peak-to-peak amplitude of the mean waveform divided by the detector's noise SD:</p>` + M(`<mi>SNR</mi><mo>=</mo><mfrac><mrow><munder><mi>max</mi><mi>j</mi></munder><mover><mi>w</mi><mo>‾</mo></mover><mo>(</mo><mi>j</mi><mo>)</mo><mo>−</mo><munder><mi>min</mi><mi>j</mi></munder><mover><mi>w</mi><mo>‾</mo></mover><mo>(</mo><mi>j</mi><mo>)</mo></mrow><mover><mi>σ</mi><mo>~</mo></mover></mfrac>`) +
-    `<p>w̄: the mean waveform described under Trough to next peak (same spikes, alignment and usable lags); σ̃: the median noise SD of the detector (see Noise SD). The maximum and minimum are taken over the whole mean, in either order. Dimensionless. Averaging removes much of the noise from w̄, so a single spike usually stands out less than this ratio suggests. Other software defines SNR differently (for example the trough alone, or a different noise estimate), so values are only comparable within this page.</p>`],
-  wellrate: ["Well rate", `<p>All spikes of the well's recorded electrodes in the period divided by its length.</p>` + M(`<msub><mi>R</mi><mtext>well</mtext></msub><mo>=</mo><mfrac><mrow><msub><mo>∑</mo><mi>e</mi></msub><msub><mi>N</mi><mi>e</mi></msub></mrow><mi>T</mi></mfrac>`) +
-    `<p>The other columns summarise the per-electrode values over the well's active electrodes, as the median or as mean ± sample SD.</p>`],
-  nbCommon: ["Network bursts: common rules", `<p>Each well is analysed on its own. The input is the pooled spike train of the well's <b>active</b> electrodes (the threshold θ of Firing statistics), over the same period as Firing statistics:</p>` + M(`<msub><mi>s</mi><mn>1</mn></msub><mo>≤</mo><msub><mi>s</mi><mn>2</mn></msub><mo>≤</mo><mo>…</mo><mo>≤</mo><msub><mi>s</mi><mi>M</mi></msub><mo>,</mo><mspace width="1em"/><msub><mi>e</mi><mi>j</mi></msub><mo>=</mo><mtext>electrode of </mtext><msub><mi>s</mi><mi>j</mi></msub>`) +
-    `<p>Spikes with the same time are ordered by electrode. <i>A</i> is the number of active electrodes of the well, and every method requires at least <i>m</i> electrodes (default 3; <b>Electrodes ≥ <i>m</i></b> in the All methods box). Methods 2 and 3 also require a fraction <i>f</i> of the active electrodes:</p>` + M(`<msub><mi>n</mi><mtext>req</mtext></msub><mo>=</mo><mo>max</mo><mo>(</mo><mi>m</mi><mo>,</mo><mo>⌈</mo><mi>f</mi><mo>·</mo><mi>A</mi><mo>⌉</mo><mo>)</mo>`) +
-    `<p>After detection, the network bursts of a method whose intervals overlap or touch (the start of one ≤ the end of the previous) are merged into one, which lasts from the earliest start to the latest end. A merged network burst is not checked again against the method's criteria. Merging matters mostly for burst grouping, whose network bursts can overlap when a long single-electrode burst runs past the next group's onset. Each network burst is the interval [start, end]; its spikes and electrodes are those of the pooled train with start ≤ <i>s<sub>j</sub></i> ≤ end. No smoothing is applied anywhere.</p>`],
-  nbIsin: ["Method 1 · ISI<sub>N</sub> (Bakkum et al., 2014)", `<p>For every run of <i>N</i> consecutive spikes of the pooled train (default <i>N</i> = 10), the time it spans:</p>` + M(`<msub><mi>ISI</mi><mi>N</mi></msub><mo>(</mo><mi>i</mi><mo>)</mo><mo>=</mo><msub><mi>s</mi><mrow><mi>i</mi><mo>+</mo><mi>N</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>−</mo><msub><mi>s</mi><mi>i</mi></msub>`) +
-    `<p>Window <i>i</i> (spikes <i>i</i> … <i>i</i>+<i>N</i>−1) qualifies when ISI<sub>N</sub>(<i>i</i>) ≤ θ<sub>N</sub>. Qualifying windows that share at least one spike are joined; the spikes they cover form a candidate, kept when it has at least the minimum number of spikes (default 10) on at least <i>m</i> distinct electrodes (<i>m</i>: <b>Electrodes ≥ <i>m</i></b> in the All methods box, shared by the three methods; default 3). Start and end are its first and last spike. Only the minimum <i>m</i> applies here, not the fraction <i>f</i>. Every candidate already contains at least <i>N</i> spikes, so the minimum number of spikes has an effect only when it is larger than <i>N</i> (with the defaults, <i>N</i> = 10 and minimum 10, it has none). With fewer than <i>N</i> spikes in the well there are no windows and no network bursts.</p>` +
-    `<p>θ<sub>N</sub> should sit in the valley between the short ISI<sub>N</sub> inside bursts and the long ones between them (histogram below). <b>Valley</b> sets it to the upper edge of the deepest bin after the fullest one, on the plain histogram: for each bin <i>v</i> after the fullest bin <i>p</i>, depth(<i>v</i>) = min(<i>h<sub>p</sub></i>, max<sub><i>k</i>&gt;<i>v</i></sub> <i>h<sub>k</sub></i>) − <i>h<sub>v</sub></i>. Only bins from <i>p</i>+1 to the second-to-last are candidates; when two bins are equally deep, the earlier one is taken; if no bin has a positive depth, no threshold is proposed and θ<sub>N</sub> is left unchanged. The rule of ≥ 10 spikes on ≥ 3 electrodes is the one of the MEA-NAP pipeline. Bakkum DJ et al. (2014) Parameters for burst detection. Front Comput Neurosci 7:193.</p>`],
-  nbGroup: ["Method 2 · Burst grouping (after Chiappalone et al., 2006; Pasquale et al., 2010)", `<p>First, bursts of single electrodes: maximal runs of consecutive spikes of one electrode, <i>t<sub>j</sub></i> … <i>t<sub>l</sub></i>, with</p>` + M(`<msub><mi>t</mi><mrow><mi>i</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>−</mo><msub><mi>t</mi><mi>i</mi></msub><mo>≤</mo><msub><mi>ISI</mi><mtext>max</mtext></msub><mspace width="0.6em"/><mtext>for</mtext><mspace width="0.4em"/><mi>j</mi><mo>≤</mo><mi>i</mi><mo>&lt;</mo><mi>l</mi><mo>,</mo><mspace width="1em"/><mi>l</mi><mo>−</mo><mi>j</mi><mo>+</mo><mn>1</mn><mo>≥</mo><msub><mi>n</mi><mi>b</mi></msub>`) +
-    `<p>(defaults ISI<sub>max</sub> = 100 ms, <i>n<sub>b</sub></i> = 5 spikes). Only the spikes in the period are used, so a burst that crosses the edge of the period is cut there. The onsets of all the well's bursts are sorted by time (ties by electrode). Groups are formed by chaining: each onset joins the current group when it is at most τ after the previous onset (default 100 ms), otherwise it starts a new group. A group can therefore last much longer than τ. A group is a network burst when at least <i>n</i><sub>req</sub> distinct electrodes have a burst in it (default <i>f</i> = 20 % of the active electrodes). It starts at the first onset and ends at the latest end of its bursts.</p>` +
-    `<p>Because whole single-electrode bursts are joined, a network burst made of several reverberations comes out as one long event. Chiappalone M et al. (2006) Brain Res 1093:41–53; Pasquale V, Martinoia S, Chiappalone M (2010) J Comput Neurosci 29:213–229. Their adaptive (logISI) thresholds are not used here: the thresholds are fixed and shown.</p>`],
-  nbRecruit: ["Method 3 · Recruitment in time bins", `<p>The period is cut into <i>K</i> = ⌊<i>T</i>/<i>b</i>⌋ whole bins of width <i>b</i> (default 50 ms). For each bin, the number of active electrodes that fire at least once in it:</p>` + M(`<msub><mi>R</mi><mi>k</mi></msub><mo>=</mo><mo>#</mo><mo>{</mo><mi>e</mi><mo>:</mo><mo>∃</mo><mi>t</mi><mo>∈</mo><msub><mi>T</mi><mi>e</mi></msub><mo>,</mo><mspace width="0.3em"/><mi>a</mi><mo>+</mo><mi>k</mi><mi>b</mi><mo>≤</mo><mi>t</mi><mo>&lt;</mo><mi>a</mi><mo>+</mo><mo>(</mo><mi>k</mi><mo>+</mo><mn>1</mn><mo>)</mo><mi>b</mi><mo>}</mo>`) +
-    `<p>Bin <i>k</i> qualifies when <i>R<sub>k</sub></i> ≥ <i>n</i><sub>req</sub> (default <i>f</i> = 25 % of the active electrodes). A run of consecutive qualifying bins is a network burst, from its first to its last spike, so it can be shorter than one bin. Bins start at the beginning <i>a</i> of the period; spikes in the last, incomplete bin (the remainder <i>T</i> − <i>K b</i>) are not counted. Counting electrodes rather than spikes keeps one fast-firing electrode from creating network bursts by itself. No published paper defines this exact rule. It belongs to the family of detectors that call a network burst when many channels are active at the same time (reviewed by Välkki et al., 2017, who cite e.g. van Pelt et al., 2004 and Raichman &amp; Ben-Jacob, 2008); those detectors mostly threshold the total firing of the array, whereas this one counts electrodes per bin. The bin width <i>b</i> = 50 ms and the fraction <i>f</i> = 25 % are this pipeline's own defaults, with no published reference; change them to suit the recordings. The bars above the raster show <i>R<sub>k</sub></i>, the dashed line <i>n</i><sub>req</sub>.</p><p>Välkki IA, Lenk K, Mikkonen JE, Kapucu FE, Hyttinen JAK (2017) Network-wide adaptive burst detection depicts neuronal activity with improved accuracy. Front Comput Neurosci 11:40.</p>`],
-  nbHist: ["ISI<sub>N</sub> histogram", `<p>The fraction of windows of <i>N</i> spikes of the pooled train per bin of a log axis, 10 bins per decade from 0.1 ms to 100 s, without smoothing:</p>` + M(`<msub><mi>ISI</mi><mi>N</mi></msub><mo>(</mo><mi>i</mi><mo>)</mo><mo>=</mo><msub><mi>s</mi><mrow><mi>i</mi><mo>+</mo><mi>N</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>−</mo><msub><mi>s</mi><mi>i</mi></msub><mo>,</mo><mspace width="1em"/><mi>i</mi><mo>=</mo><mn>1</mn><mo>…</mo><mi>M</mi><mo>−</mo><mi>N</mi><mo>+</mo><mn>1</mn>`) +
-    `<p>With network bursts the histogram has two modes: windows inside bursts (short) and windows that include quiet time (long). The dashed line is θ<sub>N</sub>.</p>` +
-    `<p>Bin <i>k</i> covers [0.1 ms · 10<sup><i>k</i>/10</sup>, 0.1 ms · 10<sup>(<i>k</i>+1)/10</sup>): the lower edge is included, the upper one is not. The denominator is all <i>M</i> − <i>N</i> + 1 windows; windows that span 0 s (<i>N</i> spikes at the same time) or fall outside 0.1 ms–100 s have no bar but still count in it.</p>`],
-  nbAgree: ["Agreement between methods", `<p>For the network bursts <i>X</i> of one method and <i>Y</i> of another, the percentage of <i>X</i> that overlap at least one member of <i>Y</i>:</p>` + M(`<mn>100</mn><mo>·</mo><mfrac><mrow><mo>#</mo><mo>{</mo><mi>x</mi><mo>∈</mo><mi>X</mi><mo>:</mo><mo>∃</mo><mi>y</mi><mo>∈</mo><mi>Y</mi><mo>,</mo><mspace width="0.3em"/><msub><mi>y</mi><mtext>start</mtext></msub><mo>≤</mo><msub><mi>x</mi><mtext>end</mtext></msub><mo>∧</mo><msub><mi>y</mi><mtext>end</mtext></msub><mo>≥</mo><msub><mi>x</mi><mtext>start</mtext></msub><mo>}</mo></mrow><mrow><mo>|</mo><mi>X</mi><mo>|</mo></mrow></mfrac>`) +
-    `<p>It is not symmetric. If one method splits a long network burst into several reverberations and another keeps it whole, the long one overlaps the short ones (100 %), but short events detected outside the long ones lower the other direction.</p>`],
-  cmp: ["Multi-recording analysis", `<p>Every recording is analysed in its own tab, named after the file. The comparison uses each tab's results as they are: the parameters, period and active threshold set in that tab. A file added here that is not open yet gets its own tab, analysed with the default parameters; a file that is already open (same name, size and date) is not read again. Changed parameters are listed under the recording.</p>` +
-    `<p>For each network-burst method (ISI<sub>N</sub>, burst grouping, recruitment) and each recording, over the analysis period of length <i>T</i> of that recording, with the <i>n</i> network bursts [start<sub><i>q</i></sub>, end<sub><i>q</i></sub>] found in one well, or in all wells together (each well analysed on its own, as in Network bursts):</p>` +
-    M(`<mi>n</mi><mo>=</mo><munder><mo>∑</mo><mi>w</mi></munder><msub><mi>n</mi><mi>w</mi></msub><mo>,</mo><mspace width="1em"/><mtext>rate</mtext><mo>=</mo><mfrac><mrow><mn>60</mn><mi>n</mi></mrow><mi>T</mi></mfrac><mtext>&#160;per min</mtext><mo>,</mo><mspace width="1em"/><msub><mi>d</mi><mi>q</mi></msub><mo>=</mo><msub><mtext>end</mtext><mi>q</mi></msub><mo>−</mo><msub><mtext>start</mtext><mi>q</mi></msub>`) +
-    `<p>Count: <i>n</i>, not divided by the duration. Rate: <i>n</i> per minute of the period (for all wells, the same as adding the wells' rates). Median duration: the median of <i>d<sub>q</sub></i> over the network bursts of the well, or over those of all wells pooled; the median interpolates between the two middle values when <i>n</i> is even, and there is no value when <i>n</i> = 0. A recording without the chosen well has no values.</p>` +
-    `<p>The spider plot has one axis per measure and method (up to 9: the ticked measures × 3 methods) and one outline per selected recording. The centre is 0 and each radius is linear. With <i>Each axis to its own maximum</i>, the outer ring of an axis is the smallest round number (1, 2, 2.5 or 5 × 10<sup><i>k</i></sup>) at or above the largest value on that axis among the selected recordings; with <i>One scale per measure</i>, the three methods of a measure share the largest of their three. The range of each axis is written at its end. A missing value has no point, and the outline joins the points that exist. When all recordings have the same period, the count and rate axes have the same shape. Colours follow the recording, in the order it was selected, up to 8 at once.</p>`],
-  cmpFiring: ["Firing per recording", `<p>For each selected recording, over the Firing statistics period [<i>a</i>, <i>a</i> + <i>T</i>] of its tab, in the chosen well or over all its recorded wells (electrodes pooled):</p>` + M(`<msub><mi>R</mi><mtext>net</mtext></msub><mo>=</mo><mfrac><mrow><msub><mo>∑</mo><mrow><mi>e</mi><mo>∈</mo><mtext>recorded</mtext></mrow></msub><msub><mi>N</mi><mi>e</mi></msub></mrow><mi>T</mi></mfrac>`) + M(`<mover><mi>r</mi><mo>‾</mo></mover><mo>=</mo><mfrac><mn>1</mn><mi>A</mi></mfrac><munder><mo>∑</mo><mrow><mi>e</mi><mo>∈</mo><mtext>active</mtext></mrow></munder><msub><mi>r</mi><mi>e</mi></msub><mo>,</mo><mspace width="1em"/><msub><mi>r</mi><mi>e</mi></msub><mo>=</mo><mfrac><msub><mi>N</mi><mi>e</mi></msub><mi>T</mi></mfrac>`) +
-    `<p><b>Network firing rate</b> <i>R</i><sub>net</sub>: every spike of the recorded electrodes divided by the period, in spikes/s (the "well rate" of Firing statistics; over all wells, the sum). <b>Mean electrode rate</b> <i>r̄</i>: the mean of the firing rates of the <i>A</i> <b>active</b> electrodes (rate ≥ the threshold θ of that tab, default 5 spikes/min), in Hz; the table also gives their sample SD. <b>Active electrodes</b>: <i>A</i>, out of the recorded ones. Silent electrodes count in <i>R</i><sub>net</sub> (they add nothing) but not in <i>r̄</i>. These are spikes of unsorted electrodes, so each rate can mix several neurons.</p>` +
-    `<p>The spider plot scales each axis from 0 to the round number at or above its largest value among the selected recordings. Comparisons are meaningful only with the same period type and active threshold in every tab; the threshold of each recording is listed in the table.</p>`],
-  nbStats: ["Network burst statistics", `<p>Per well and method, over the <i>n</i> network bursts found in the period of length <i>T</i>:</p>` + M(`<mtext>rate</mtext><mo>=</mo><mfrac><mrow><mn>60</mn><mi>n</mi></mrow><mi>T</mi></mfrac><mspace width="0.4em"/><mtext>per min</mtext><mo>,</mo><mspace width="1em"/><msub><mi>d</mi><mi>q</mi></msub><mo>=</mo><msub><mtext>end</mtext><mi>q</mi></msub><mo>−</mo><msub><mtext>start</mtext><mi>q</mi></msub><mo>,</mo><mspace width="1em"/><msub><mi>I</mi><mi>q</mi></msub><mo>=</mo><msub><mtext>start</mtext><mrow><mi>q</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>−</mo><msub><mtext>start</mtext><mi>q</mi></msub>`) +
-    `<p>Duration <i>d</i>: median and mean. Interval <i>I</i> between onsets: mean, and CV (sample SD / mean). Spikes and electrodes per network burst: median. "Spikes in NBs": the percentage of the pooled spikes of the well's active electrodes that fall inside network bursts.</p>` +
-    `<p>Medians interpolate linearly between the two middle values when the count is even (numpy's default). The mean interval needs at least 2 network bursts, and its CV at least 3 (2 intervals, SD with <i>n</i> − 1). A dash means the value is not defined; an agreement of a method with no network bursts is shown as a dash too.</p>`],
-};
+/* ---------- info panels: the definitions (INFO) are in js/info.js ---------- */
 function showInfo(key) {
   const [title, html] = INFO[key]; $("infoTitle").innerHTML = title; $("infoBody").innerHTML = html; hideTip(); $("infoDlg").showModal();
 }
@@ -844,7 +779,7 @@ function drawNB() {
   const per = $("fsPeriod").value === "window" ? `raster window ${timeLabel(FS.a, FS.T)} – ${timeLabel(FS.a + FS.T, FS.T)}` : `whole recording (${fmtTime(FS.T)})`;
   $("nbSub").innerHTML = !r ? "" : `Well ${NB.well}: ${r.active} active electrodes (≥ ${fmt(FS.prm.activePerMin, 2)} spikes/min), ${fmt(r.spikes, 0)} spikes in the ${per}. Period and active threshold are those of Firing statistics. `
     + `Required electrodes: grouping ≥ ${r.groupReq}, recruitment ≥ ${r.recReq}, ISI<sub>N</sub> ≥ ${p.minEl}.`;
-  drawNbTimeline(); drawNbOverview(); drawNbHist(); drawNbAgree(); drawNbTable();
+  drawNbTimeline(); drawNbOverview(); drawNbHist(); drawNbAgree(); drawNbTable(); drawCR();
 }
 function nbSetView(a, b) {
   const lo = FS.a, hi = FS.a + FS.T, span = Math.min(Math.max(b - a, 2 / F.fs), hi - lo);
@@ -987,6 +922,162 @@ function nbTip(m, i) {
 }
 
 /* =====================================================================
+ * Correlation between electrodes (STTC). The analysis is in js/analysis.js (CR block). It can take a few
+ * seconds per recording, so it runs in the background, a slice at a time, and only when it is shown:
+ * the tab on show (panel open) or the recordings selected in the Multi-recording analysis.
+ * ===================================================================== */
+const CR = { well: null, mat: null, sc: null };   // well shown; hover targets of the matrix and of the scatter plot
+const CRQ = { timer: 0 };
+const CR_EXCL = { all: "all spikes", isin: "spikes outside ISI_N network bursts", group: "spikes outside burst-grouping network bursts", recruit: "spikes outside recruitment network bursts" };
+function crParamsOf(ctrl) { // controls (as stored per tab) -> parameters in s
+  const num = (v, def, lo) => { const x = parseFloat(v); return Number.isFinite(x) && x >= lo ? x : def; };
+  return { dt: num(ctrl.crDt, 10, 0.1) / 1000, jitter: num(ctrl.crJit, 50, 1) / 1000, nSur: Math.min(999, Math.round(num(ctrl.crSur, 19, 0))), seed: 1,
+    excl: ["isin", "group", "recruit"].includes(ctrl.crSpikes) ? ctrl.crSpikes : "all" };
+}
+function tabView(t) { // recording, analysis state and controls of tab t (the live ones for the tab on show)
+  return t.id === CUR ? { R: F, fs: FS, nb: NB, ctrl: ctrlSnap() } : { R: t.F, fs: t.st.FS, nb: t.st.NB, ctrl: t.st.ctrl };
+}
+function crState(t) { // the correlation of tab t for its current parameters; a new computation starts when they changed
+  const v = tabView(t), p = crParamsOf(v.ctrl);
+  const key = JSON.stringify([v.fs.a, v.fs.T, v.fs.prm && v.fs.prm.activePerMin, p, p.excl === "all" ? 0 : v.nb.prm]);
+  if (!t.cr || t.cr.key !== key) {
+    const wells = [];   // inputs taken now: a later change starts another computation
+    for (const w of [...v.R.recordedWells].sort(wellOrder)) {
+      const cs = v.R.rows.filter(c => v.R.channels[c].well === w && v.fs.el[c] && v.fs.el[c].active).sort((x, y) => x - y), nb = v.nb.res && v.nb.res.get(w);
+      wells.push({ w, trains: cs.map(c => ({ c, t: timesIn(v.R, c, v.fs.a, v.fs.a + v.fs.T) })), pos: cs.map(c => [v.R.channels[c].er, v.R.channels[c].ec]),
+        ex: p.excl === "all" || !nb ? [] : nb.bursts[p.excl].map(b => [b.start, b.end]) });
+    }
+    t.cr = { key, p, a: v.fs.a, T: v.fs.T, res: new Map(), wells, k: 0, gen: null, frac: 0, done: !wells.length };
+    crPump();
+  }
+  return t.cr;
+}
+function crPump() { // advance the pending computations, ~40 ms at a time: the tab on show first, then the compared recordings
+  if (CRQ.timer) return;
+  CRQ.timer = setTimeout(() => {
+    CRQ.timer = 0;
+    const order = [TABS.find(t => t.id === CUR), ...TABS.filter(t => CMP.sel.has(t.id) && CUR === "cmp")].filter(Boolean);
+    const t = order.find(t => t.cr && !t.cr.done); if (!t) return;
+    const s = t.cr, t0 = performance.now();
+    while (!s.done && performance.now() - t0 < 40) {
+      if (!s.gen) { const x = s.wells[s.k]; s.gen = crWellSteps(x.trains, x.pos, s.a, s.T, s.p, x.ex); }
+      const r = s.gen.next();
+      if (r.done) { s.res.set(s.wells[s.k].w, r.value); s.gen = null; s.k++; s.frac = s.k / s.wells.length; if (s.k >= s.wells.length) { s.done = true; s.wells = null; } }
+      else s.frac = (s.k + r.value) / s.wells.length;
+    }
+    if (t.id === CUR) drawCR(); else if (CUR === "cmp") { if (s.done) drawCmp(); else crCmpProgress(); }
+    crPump();
+  }, 0);
+}
+function drawCR() {
+  if (!F || !NB.prm || folded("crCard")) return; // collapsed panel: nothing computed or drawn until it is opened
+  const t = TABS.find(t => t.id === CUR); if (!t) return;
+  const s = crState(t), wells = [...F.recordedWells].sort(wellOrder), act = w => F.rows.filter(c => F.channels[c].well === w && FS.el[c] && FS.el[c].active).length;
+  if (!wells.includes(CR.well)) CR.well = NB.well && wells.includes(NB.well) ? NB.well : wells[0] || null;
+  $("crWell").innerHTML = wells.map(w => `<option value="${w}"${w === CR.well ? " selected" : ""}>${w}${F.wells[w] && F.wells[w].what ? " · " + esc(F.wells[w].what) : ""} · ${act(w)} active</option>`).join("");
+  const per = $("fsPeriod").value === "window" ? `raster window ${timeLabel(FS.a, FS.T)} – ${timeLabel(FS.a + FS.T, FS.T)}` : `whole recording (${fmtTime(FS.T)})`;
+  if (!s.done) {
+    $("crSub").textContent = `Computing the STTC of every pair of active electrodes and of ${s.p.nSur} jittered surrogates… ${Math.round(100 * s.frac)} %`;
+    for (const id of ["crMat", "crDist"]) { const { ctx, W, H } = setup($(id)); ctx.fillStyle = C.muted; ctx.textAlign = "center"; ctx.fillText("Computing…", W / 2, H / 2); }
+    CR.mat = CR.sc = null; $("crTable").tBodies[0].innerHTML = ""; return;
+  }
+  const r = s.res.get(CR.well), p = s.p;
+  $("crSub").innerHTML = !r ? "" : `Well ${CR.well}: ${r.n} active electrodes, ${r.summary.pairs} pairs, ${CR_EXCL[p.excl]}, in the ${per}. `
+    + `STTC window ±${fmt(p.dt * 1000, 2)} ms. ${p.nSur ? `A pair is <b>correlated</b> when its STTC is larger than in all ${p.nSur} surrogates with every spike jittered by up to ±${fmt(p.jitter * 1000, 1)} ms (p ≤ ${fmt(1 / (p.nSur + 1), 3)}).` : "No surrogates: significance not tested."} `
+    + `Period and active electrodes are those of Firing statistics; distances in electrode spacings.`;
+  drawCrCharts(); drawCrTable(s);
+}
+function crOrder(r) { // the well's electrodes in plate order (row, then column): positions in the matrix
+  const ix = r.electrodes.map((c, i) => i).sort((x, y) => { const A = F.channels[r.electrodes[x]], B = F.channels[r.electrodes[y]]; return A.er - B.er || A.ec - B.ec; });
+  const at = new Int32Array(ix.length); ix.forEach((i, k) => at[i] = k); return { ix, at };
+}
+function drawCrCharts() {
+  if (!F || folded("crCard")) return;
+  const t = TABS.find(t => t.id === CUR); if (!t || !t.cr || !t.cr.done) return;
+  const r = t.cr.res.get(CR.well); CR.mat = CR.sc = null;
+  // 1. matrix: upper right STTC (fixed scale 0–1), lower left correlated pairs; rows and columns in plate order
+  { const cv = $("crMat"), w = cv.clientWidth, n = r ? r.n : 0, L = 44, T = 8, side = Math.max(120, Math.min(w - L - 8, 520)); cv.style.height = (T + side + 40) + "px";
+    const { ctx, W, H } = setup(cv);
+    if (n < 2) { ctx.fillStyle = C.muted; ctx.textAlign = "center"; ctx.fillText(n ? "Only one active electrode: no pairs" : "No active electrodes in this well", W / 2, H / 2); }
+    else {
+      const fin = r.pairs.map(q => q.sttc).filter(Number.isFinite), hi = $("crScale").value === "well" ? Math.max(1e-9, ...fin) : 1, col = v => seqColor(0.08 + 0.92 * Math.min(1, Math.max(0, v / hi)));
+      CR.hi = hi;
+      const { ix, at } = crOrder(r), cs = side / n, x0 = L + Math.max(0, (W - L - 8 - side) / 2), lab = k => { const ch = F.channels[r.electrodes[ix[k]]]; return `${ch.ec}${ch.er}`; };
+      ctx.fillStyle = C.grid; for (let k = 0; k < n; k++) ctx.fillRect(x0 + k * cs, T + k * cs, cs, cs);
+      for (const q of r.pairs) {
+        const u = Math.min(at[q.i], at[q.j]), v = Math.max(at[q.i], at[q.j]), g = cs > 6 ? 1 : 0;
+        ctx.fillStyle = Number.isFinite(q.sttc) ? col(q.sttc) : C.empty; ctx.fillRect(x0 + v * cs, T + u * cs, cs - g, cs - g);   // row u < column v: upper right
+        ctx.fillStyle = q.sig ? C["ink-2"] : C.empty; ctx.fillRect(x0 + u * cs, T + v * cs, cs - g, cs - g);                                                              // mirrored: lower left
+      }
+      const sk = S.sel >= 0 ? r.electrodes.indexOf(S.sel) : -1;
+      if (sk >= 0) { const k = at[sk]; ctx.strokeStyle = C.ink; ctx.lineWidth = 1.5; ctx.strokeRect(x0 + .5, T + k * cs + .5, side - 1, cs - 1); ctx.strokeRect(x0 + k * cs + .5, T + .5, cs - 1, side - 1); }
+      ctx.font = `12px ${C.font}`; ctx.fillStyle = C.muted; const every = Math.max(1, Math.ceil(13 / cs));
+      ctx.textAlign = "right"; ctx.textBaseline = "middle"; for (let k = 0; k < n; k += every) ctx.fillText(lab(k), x0 - 4, T + (k + .5) * cs);
+      ctx.textAlign = "center"; ctx.textBaseline = "top"; for (let k = 0; k < n; k += every) ctx.fillText(lab(k), x0 + (k + .5) * cs, T + side + 4);
+      ctx.fillText(`electrode of well ${CR.well} (column, row), plate order`, x0 + side / 2, T + side + 22);
+      CR.mat = { x0, T, cs, n, ix, at, r };
+    }
+    const ramp = `linear-gradient(90deg,${[0, .25, .5, .75, 1].map(f => seqColor(.08 + .92 * f)).join(",")})`;
+    $("crLegend").innerHTML = `<span>upper right: STTC</span><span>≤ 0</span><span class="ramp" style="background:${ramp}"></span><span>${CR.hi === 1 || !CR.hi ? "1" : fmt(CR.hi, 3) + " (largest)"}</span>`
+      + `<span>lower left: <span class="sw" style="background:var(--ink-2)"></span> correlated <span class="sw" style="background:var(--empty)"></span> not correlated</span><span style="color:var(--muted)">click a cell to select its row's electrode</span>`;
+  }
+  // 2. STTC against distance; pairs of the selected electrode ringed
+  { const cv = $("crDist"), { ctx, W, H } = setup(cv), ok = r ? r.pairs.filter(q => Number.isFinite(q.sttc)) : [];
+    if (!ok.length) { ctx.fillStyle = C.muted; ctx.textAlign = "center"; ctx.fillText("No pairs with a defined STTC", W / 2, H / 2); }
+    else {
+      const dmax = Math.ceil(Math.max(...ok.map(q => q.dist))) + .5, vmin = Math.min(0, ...ok.map(q => q.sttc)), y0 = Math.floor(vmin * 10) / 10, y1 = Math.min(1, Math.ceil((Math.max(...ok.map(q => q.sttc)) + .02) * 10) / 10);
+      const f = axesFrame(ctx, W, H, { x0: 0, x1: dmax, y0, y1, xTicks: niceTicks(0, dmax, 8), yTicks: niceTicks(y0, y1, 6), xFmt: v => fmt(v, 1), yFmt: v => fmt(v, 1), xLabel: "distance between the electrodes (electrode spacings)", yLabel: "STTC" });
+      const jx = q => ((q.a * 7919 + q.b * 104729) % 1000 / 1000 - .5) * 0.3, pts = [];   // fixed horizontal spread: pairs at the same distance stay apart
+      for (const sig of [false, true]) for (const q of ok) { if (q.sig !== sig) continue; const x = f.fx(q.dist + jx(q)), y = f.fy(q.sttc);
+        ctx.globalAlpha = sig ? 1 : .55; ctx.fillStyle = sig ? C.accent : C.muted; ctx.beginPath(); ctx.arc(x, y, 3, 0, 2 * Math.PI); ctx.fill(); pts.push({ x, y, q }); }
+      ctx.globalAlpha = 1;
+      const sel = ok.filter(q => q.a === S.sel || q.b === S.sel); ctx.strokeStyle = C.ink; ctx.lineWidth = 1.5;
+      for (const q of sel) { ctx.beginPath(); ctx.arc(f.fx(q.dist + jx(q)), f.fy(q.sttc), 5, 0, 2 * Math.PI); ctx.stroke(); }
+      const md = crByDistance(ok); ctx.strokeStyle = C.ink; ctx.lineWidth = 2; ctx.beginPath(); md.forEach((m, i) => { const x = f.fx(m.d), y = f.fy(m.median); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke();
+      for (const m of md) { ctx.beginPath(); ctx.arc(f.fx(m.d), f.fy(m.median), 4.5, 0, 2 * Math.PI); ctx.fillStyle = C.ink; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = C.surface; ctx.stroke(); }
+      CR.sc = { pts, md, f };
+    }
+  }
+}
+function crPairTip(q) {
+  const A = F.channels[q.a].label, B = F.channels[q.b].label;
+  return `<b>${A} – ${B}</b><br>STTC ${fmt(q.sttc, 3)}${Number.isFinite(q.nullMax) ? ` · largest surrogate ${fmt(q.nullMax, 3)}` : ""}<br>${q.sig ? "correlated" : "not correlated"} · distance ${fmt(q.dist, 2)} spacings`;
+}
+function drawCrTable(s) {
+  const cols = [["pairs", "Pairs", 0], ["median", "Median STTC", 3], ["mean", "Mean STTC", 3], ["pctSig", "Correlated pairs (%)", 1], ["near", "Neighbours: median STTC", 3], ["far", "≥ 4 spacings: median STTC", 3]];
+  $("crTable").tHead.innerHTML = `<tr><th>Treatment</th><th>Well</th><th class="n">Active</th>${cols.map(c => `<th class="n">${c[1]}</th>`).join("")}</tr>`;
+  const wells = [...s.res.keys()].sort((a, b) => ((F.wells[a] && F.wells[a].what) || "~").localeCompare((F.wells[b] && F.wells[b].what) || "~") || wellOrder(a, b));
+  let last = null;
+  $("crTable").tBodies[0].innerHTML = wells.map(w => { const r = s.res.get(w), tr = F.wells[w] && F.wells[w].what || "no treatment", first = tr !== last; last = tr;
+    return `<tr data-w="${w}" class="${first ? "grp" : ""}${w === CR.well ? " sel" : ""}${r.n > 1 ? "" : " inactive"}" style="cursor:pointer"><td>${first ? esc(tr) : ""}</td><td>${w}</td><td class="n">${r.n}</td>`
+      + cols.map(([k, , d]) => `<td class="n">${fmt(r.summary[k], d)}</td>`).join("") + "</tr>"; }).join("");
+}
+{
+  for (const id of ["crDt", "crSpikes", "crJit", "crSur"]) $(id).addEventListener("change", () => F && drawCR());
+  $("crScale").addEventListener("change", () => F && drawCrCharts());
+  $("crWell").addEventListener("change", e => { CR.well = e.target.value; drawCR(); });
+  $("crTable").addEventListener("click", e => { const tr = e.target.closest("tr[data-w]"); if (tr && tr.dataset.w !== CR.well) { CR.well = tr.dataset.w; drawCR(); } });
+  const pos = (e, cv) => { const rc = cv.getBoundingClientRect(); return [e.clientX - rc.left, e.clientY - rc.top]; };
+  const cellAt = (x, y) => { const m = CR.mat; if (!m) return null; const u = Math.floor((y - m.T) / m.cs), v = Math.floor((x - m.x0) / m.cs);
+    if (u < 0 || v < 0 || u >= m.n || v >= m.n) return null; const i = m.ix[u], j = m.ix[v]; if (i === j) return { row: i };
+    return { row: i, q: m.r.pairs.find(q => (q.i === i && q.j === j) || (q.i === j && q.j === i)) }; };
+  $("crMat").addEventListener("mousemove", e => { const h = cellAt(...pos(e, $("crMat"))); if (!h) return hideTip(); if (!h.q) return showTip(e, `<b>${F.channels[CR.mat.r.electrodes[h.row]].label}</b>`); showTip(e, crPairTip(h.q)); });
+  $("crMat").addEventListener("mouseleave", hideTip);
+  $("crMat").addEventListener("click", e => { const h = cellAt(...pos(e, $("crMat"))); if (h) select(CR.mat.r.electrodes[h.row]); });
+  $("crDist").addEventListener("mousemove", e => { const h = CR.sc; if (!h) return; const [x, y] = pos(e, $("crDist"));
+    let best = null, bd = 8; for (const p of h.pts) { const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = p; } }
+    if (best) return showTip(e, crPairTip(best.q));
+    const m = h.md.find(m => Math.hypot(h.f.fx(m.d) - x, h.f.fy(m.median) - y) < 8); m ? showTip(e, `<b>Distance ≈ ${m.d} spacing${m.d === 1 ? "" : "s"}</b><br>median STTC ${fmt(m.median, 3)} over ${m.n} pairs`) : hideTip(); });
+  $("crDist").addEventListener("mouseleave", hideTip);
+  $("crCsv").addEventListener("click", () => { const t = TABS.find(t => t.id === CUR); if (!F || !t || !t.cr || !t.cr.done) return; const p = t.cr.p;
+    const rows = [`# period ${FS.a}-${FS.a + FS.T} s; active >= ${FS.prm.activePerMin} spikes/min; ${CR_EXCL[p.excl]}; STTC dt +-${p.dt * 1000} ms; ${p.nSur} surrogates, jitter +-${p.jitter * 1000} ms; distance in electrode spacings`,
+      "well,treatment,electrode_a,electrode_b,distance_spacings,sttc,surrogate_max,correlated"];
+    for (const [w, r] of t.cr.res) for (const q of r.pairs) rows.push([w, `"${String(F.wells[w] && F.wells[w].what || "").replace(/"/g, '""')}"`, F.channels[q.a].label, F.channels[q.b].label, q.dist.toFixed(4),
+      Number.isFinite(q.sttc) ? q.sttc.toFixed(6) : "", Number.isFinite(q.nullMax) ? q.nullMax.toFixed(6) : "", q.sig ? 1 : 0].join(","));
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([rows.join("\n")], { type: "text/csv" })); a.download = `${F.name.replace(/\.spk$/i, "")}_correlation_pairs.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); });
+}
+
+/* =====================================================================
  * Recording details
  * ===================================================================== */
 function drawInfo() {
@@ -1023,11 +1114,11 @@ $("themeBtn").addEventListener("click", () => {
 });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => redraw());
 new ResizeObserver(([e]) => document.documentElement.style.setProperty("--topbar-h", Math.ceil(e.target.getBoundingClientRect().height) + "px")).observe(document.querySelector(".topbar"));
-function redrawCharts() { if (F) { hit.plateKey = null; drawTimeline(); drawPlate(); drawRaster(); drawWaveforms(); drawPlayheads(); if (FS.prm) drawStatCharts(); if (NB.prm) { drawNbTimeline(); drawNbOverview(); drawNbHist(); } } }
+function redrawCharts() { if (F) { hit.plateKey = null; drawTimeline(); drawPlate(); drawRaster(); drawWaveforms(); drawPlayheads(); if (FS.prm) drawStatCharts(); if (NB.prm) { drawNbTimeline(); drawNbOverview(); drawNbHist(); } drawCR(); } }
 let resizeT; new ResizeObserver(() => { clearTimeout(resizeT); resizeT = setTimeout(redrawCharts, 80); }).observe($("mapCard"));
 
 /* ---------- collapsible panels (plate map and below); the choice applies to every tab and is remembered in this browser ---------- */
-const COLL_CARDS = ["mapCard", "wfCard", "fsCard", "nbCard"], COLL_KEY = "meaPipeline.collapsed";
+const COLL_CARDS = ["mapCard", "wfCard", "fsCard", "nbCard", "crCard"], COLL_KEY = "meaPipeline.collapsed";
 const collSaved = (() => { try { return new Set(JSON.parse(localStorage.getItem(COLL_KEY) || "[]").filter(id => COLL_CARDS.includes(id))); } catch (e) { return new Set(); } })();
 function setCollapsed(id, on) {
   const card = $(id), b = card.querySelector(".coll");
@@ -1060,12 +1151,13 @@ collButtons();
 const TABS = [];                 // { id, key, title, F, st, ms }
 let CUR = null, tabSeq = 0;      // active tab: a tab id, "cmp", or null (nothing open)
 const CTRL_IDS = [...document.querySelectorAll("#app input[id], #app select[id]")].map(x => x.id);
-const DYN_SEL = ["rWell", "wfWell", "nbWell"];   // their options depend on the recording
+const DYN_SEL = ["rWell", "wfWell", "nbWell", "crWell"];   // their options depend on the recording
 const ctrlSnap = () => Object.fromEntries(CTRL_IDS.map(id => { const x = $(id); return [id, x.type === "checkbox" ? x.checked : x.value]; }));
 const CTRL_DEFAULT = ctrlSnap();
-// controls that change the network bursts, with their labels (the Multi-recording analysis tab lists the ones that differ from the defaults)
+// controls that change the network bursts or the correlation, with their labels (the Multi-recording analysis tab lists the ones that differ from the defaults)
 const NB_CTRL = [["fsPeriod", "period"], ["fsActive", "active ≥ (spikes/min)"], ["nbMinEl", "electrodes ≥ m"], ["nbN", "N"], ["nbThr", "ISI_N ≤ (ms)"], ["nbMinSp", "ISI_N spikes ≥"],
-  ["nbBIsi", "burst ISI ≤ (ms)"], ["nbBMin", "spikes per burst ≥"], ["nbGap", "onset gap τ ≤ (ms)"], ["nbGPct", "grouping electrodes ≥ (%)"], ["nbBin", "recruitment bin (ms)"], ["nbRPct", "recruitment electrodes ≥ (%)"]];
+  ["nbBIsi", "burst ISI ≤ (ms)"], ["nbBMin", "spikes per burst ≥"], ["nbGap", "onset gap τ ≤ (ms)"], ["nbGPct", "grouping electrodes ≥ (%)"], ["nbBin", "recruitment bin (ms)"], ["nbRPct", "recruitment electrodes ≥ (%)"],
+  ["crDt", "STTC ±Δt (ms)"], ["crSpikes", "correlation spikes"], ["crJit", "jitter ± (ms)"], ["crSur", "surrogates"]];
 const fileKey = f => `${f.name}|${f.size}|${f.lastModified}`;
 
 function freshState(R) {
@@ -1077,7 +1169,7 @@ function saveTab() { // the globals and controls -> the active tab
   const t = TABS.find(t => t.id === CUR); if (!t || !F) return;
   if (P.playing) pause();
   t.st = { S: { ...S }, P: { t: P.t, active: P.active, speed: P.speed, win: P.win }, FS: { prm: FS.prm, a: FS.a, T: FS.T, sort: { ...FS.sort }, el: FS.el, wells: FS.wells },
-    NB: { prm: NB.prm, res: NB.res, well: NB.well, v0: NB.v0, v1: NB.v1, key: NB.key }, ctrl: ctrlSnap() };
+    NB: { prm: NB.prm, res: NB.res, well: NB.well, v0: NB.v0, v1: NB.v1, key: NB.key }, crWell: CR.well, ctrl: ctrlSnap() };
 }
 function installTab(t) { // a tab -> the globals and controls (no drawing)
   const st = t.st; F = t.F;
@@ -1087,7 +1179,7 @@ function installTab(t) { // a tab -> the globals and controls (no drawing)
   for (const id of ["rWell", "wfWell"]) if ([...$(id).options].some(o => o.value === st.ctrl[id])) $(id).value = st.ctrl[id];
   cancelAnimationFrame(P.raf); Object.assign(P, st.P, { playing: false, counts: null }); replayScale();
   Object.assign(FS, { prm: st.FS.prm, a: st.FS.a, T: st.FS.T, sort: { ...st.FS.sort }, el: st.FS.el || [], wells: st.FS.wells || [] });
-  Object.assign(NB, { prm: st.NB.prm, res: st.NB.res, well: st.NB.well, v0: st.NB.v0, v1: st.NB.v1, key: st.NB.key });
+  Object.assign(NB, { prm: st.NB.prm, res: st.NB.res, well: st.NB.well, v0: st.NB.v0, v1: st.NB.v1, key: st.NB.key }); CR.well = st.crWell || null;
   WF.cache = null; hit.plateKey = null;
 }
 function activate(id) {
@@ -1106,8 +1198,18 @@ function activate(id) {
 function renderTabs() {
   const tab = (id, label, title, close) => `<div class="tab${id === CUR ? " on" : ""}"><button role="tab" id="tab-${id}" aria-selected="${id === CUR}" data-tab="${id}" title="${esc(title)}">${label}</button>`
     + (close ? `<button class="x" data-close="${id}" aria-label="Close ${esc(title)}" title="Close this tab">×</button>` : "") + `</div>`;
-  $("tabs").innerHTML = TABS.map(t => tab(t.id, esc(t.title), t.F.name, true)).join("")
-    + tab("cmp", `Multi-recording analysis${CMP.sel.size ? ` (${CMP.sel.size})` : ""}`, "Compare the analyses of several recordings", false);
+  // two halves: the recordings on the left, the Multi-recording analysis on the right (each with its own colour)
+  // beside the caption, a menu of every open recording (handy when the tabs no longer fit)
+  const short = s => s.length <= 26 ? s : s.slice(0, 12) + "…" + s.slice(-12);
+  const cur = TABS.find(t => t.id === CUR);
+  const menu = TABS.length ? `<button type="button" class="tabmenu" id="tabMenu" aria-haspopup="listbox" aria-expanded="false" aria-label="Go to an open recording" title="${esc(cur ? cur.title : "Go to an open recording")}">`
+    + `<span>${esc(cur ? short(cur.title) : `${TABS.length} open…`)}</span><svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>` : "";
+  // caption and menu stay in place; only the tabs scroll. Long names are shortened in the middle, keeping the
+  // start and the end (where "(2)", "(3)" tell copies apart); the full names are in the tooltips and in the open menu.
+  $("tabs").innerHTML = `<div class="tabgrp rec" role="presentation"><span class="tabcap">Recordings</span>${menu}<div class="tabscroll" role="presentation">`
+    + (TABS.length ? TABS.map(t => tab(t.id, esc(short(t.title)), t.title, true)).join("") : `<span class="tabnone">none open</span>`) + `</div></div>`
+    + `<div class="tabgrp multi" role="presentation"><span class="tabcap">Comparison</span>`
+    + tab("cmp", `Multi-recording analysis${CMP.sel.size ? ` (${CMP.sel.size})` : ""}`, "Compare the analyses of several recordings", false) + `</div>`;
 }
 function closeTab(id) {
   const i = TABS.findIndex(t => t.id === id); if (i < 0) return;
@@ -1166,7 +1268,7 @@ function cmpChanged(t) { // parameters of this tab that differ from the defaults
 }
 // analysis parameters reset by "Re-analyse with the default parameters": Firing statistics and Network bursts settings,
 // not the view controls (well shown, time view, table options)
-const ANALYSIS_IDS = CTRL_IDS.filter(id => /^(fs|nb)/.test(id) && !["nbWell", "nbFrom", "nbTo", "fsOnlyActive", "fsSummary"].includes(id));
+const ANALYSIS_IDS = CTRL_IDS.filter(id => /^(fs|nb|cr)/.test(id) && !["nbWell", "crWell", "crScale", "nbFrom", "nbTo", "fsOnlyActive", "fsSummary"].includes(id));
 const nbSignature = t => JSON.stringify(NB_CTRL.map(([id]) => String(t.st.ctrl[id])));
 function drawCmpWarn(sel) { // warning when the selected recordings were not all analysed with the default parameters
   const box = $("cmpWarn"), odd = sel.filter(t => cmpChanged(t).length);
@@ -1174,10 +1276,10 @@ function drawCmpWarn(sel) { // warning when the selected recordings were not all
   const differ = new Set(sel.map(nbSignature)).size > 1, names = odd.map(t => `<b>${esc(t.title)}</b>`).join(", ");
   box.hidden = false;
   box.innerHTML = `<span class="wicon" aria-hidden="true">⚠</span><div><p><b>${differ ? "The selected recordings were not analysed with the same parameters" : "The selected recordings were not analysed with the default parameters"}.</b> `
-    + `${differ ? "Network burst counts, rates and durations depend on these parameters, so differences between the recordings may come from the settings rather than from the cultures." : "They share the same settings, so they can be compared with each other, but not with results obtained with the defaults."} `
+    + `${differ ? "Network bursts and correlations depend on these parameters, so differences between the recordings may come from the settings rather than from the cultures." : "They share the same settings, so they can be compared with each other, but not with results obtained with the defaults."} `
     + `Changed in: ${names} (details under each recording below).</p>`
     + (CMP.confirm
-      ? `<p>This sets the Firing statistics and Network bursts parameters of all ${TABS.length} open recording${TABS.length > 1 ? "s" : ""} back to the defaults and recomputes them. The parameters changed in their tabs are lost; the view and the selected electrode are kept.</p>`
+      ? `<p>This sets the Firing statistics, Network bursts and Correlation parameters of all ${TABS.length} open recording${TABS.length > 1 ? "s" : ""} back to the defaults and recomputes them. The parameters changed in their tabs are lost; the view and the selected electrode are kept.</p>`
         + `<div class="toolbar"><button id="cmpRedoYes" class="primary">Re-analyse all with the defaults</button><button id="cmpRedoNo">Cancel</button></div>`
       : `<div class="toolbar"><button id="cmpRedo">Re-analyse all recordings with the default parameters…</button><span style="color:var(--muted)">or keep the current parameters</span></div>`)
     + `</div>`;
@@ -1217,6 +1319,7 @@ function drawCmp() {
   CMP.hit = drawSpider("cmpSpider", rows, nbAxes, $("cmpScale").value, "Tick at least one measure");
   CMP.well = well;
   drawCmpFiring(sel, well);
+  drawCmpCorr(sel, well);
   // table: one column per axis, grouped by measure
   const tb = $("cmpTable"), nc = 3 + axes.length;
   tb.innerHTML = `<thead><tr><th rowspan="2">Recording</th><th rowspan="2" class="n">Period</th><th rowspan="2" class="n">Active electrodes</th>${meas.map(q => `<th colspan="${NB_METHODS.length}" class="grp m-${q.k}">${q.name}</th>`).join("")}</tr>`
@@ -1247,13 +1350,44 @@ function drawCmpFiring(sel, well) {
   $("cmpNoteF").textContent = !rows.length ? "" : `${well === "*" ? "Over all recorded wells of each recording (spikes and electrodes pooled)" : "In well " + well}, over the Firing statistics period of each recording. `
     + `Network firing rate = all spikes of the recorded electrodes / period. Mean electrode rate: mean of the active electrodes' rates (± sample SD); active: rate ≥ the threshold of that recording's tab.`;
 }
+// Correlation per recording: median STTC, correlated pairs and median STTC of neighbouring electrodes (parameters of each tab)
+const CORR_AXES = [
+  { k: "median", l1: "Median STTC", l2: "all pairs", d: 3, tip: v => `median STTC ${fmt(v, 3)}` },
+  { k: "pctSig", l1: "Correlated pairs", l2: "% of pairs", d: 1, tip: v => `${fmt(v, 1)} % of pairs correlated` },
+  { k: "near", l1: "Neighbours' STTC", l2: "≤ 1.5 spacings", d: 3, tip: v => `median STTC of neighbours ${fmt(v, 3)}` }];
+function crCmpProgress() {
+  const busy = TABS.filter(t => CMP.sel.has(t.id) && t.cr && !t.cr.done);
+  if (busy.length) $("cmpNoteC").textContent = `Computing the correlation of ${busy.map(t => `${t.title} (${Math.round(100 * t.cr.frac)} %)`).join(", ")}…`;
+}
+function drawCmpCorr(sel, well) {
+  const all = sel.map(t => ({ t, k: CMP.sel.get(t.id), s: crState(t) })), rows = all.filter(x => x.s.done).map(x => ({ ...x, f: corrCompare(x.s.res, well) }));
+  const axes = CORR_AXES.map(a => ({ ...a, grp: a.k, val: r => Math.max(0, r.f[a.k]), title: a.l1.toLowerCase() }));   // a negative median is drawn at the centre
+  if (!rows.length && all.length) { const { ctx, W, H } = setup($("cmpSpiderC")); ctx.fillStyle = C.muted; ctx.textAlign = "center"; ctx.fillText("Computing the correlation…", W / 2, H / 2); CMP.hitC = []; }
+  else CMP.hitC = drawSpider("cmpSpiderC", rows, axes, "axis", "");
+  const lab = { all: "all", isin: "outside ISI_N NBs", group: "outside grouping NBs", recruit: "outside recruitment NBs" };
+  const th = all.map(({ t, k, s }) => { const f = s.done ? corrCompare(s.res, well) : null, c = (v, d) => f ? fmt(v, d) : "…";
+    return `<tr><td><span class="sw" style="background:var(--cat-${k + 1})"></span> ${esc(t.title)}</td><td class="n">${fmtTime(s.T)}</td><td class="n">${c(f && f.active, 0)}</td><td class="n">${c(f && f.pairs, 0)}</td>`
+      + `<td class="n">${c(f && f.median, 3)}</td><td class="n">${c(f && f.pctSig, 1)}</td><td class="n">${c(f && f.near, 3)}</td><td class="n">${c(f && f.far, 3)}</td>`
+      + `<td class="n">±${fmt(s.p.dt * 1000, 2)} ms</td><td>${lab[s.p.excl]}</td><td class="n">${s.p.nSur} · ±${fmt(s.p.jitter * 1000, 1)} ms</td></tr>`; }).join("");
+  $("cmpTableC").innerHTML = `<thead><tr><th>Recording</th><th class="n">Period</th><th class="n">Active electrodes</th><th class="n">Pairs</th><th class="n">Median STTC</th><th class="n">Correlated pairs (%)</th>`
+    + `<th class="n">Neighbours: median STTC</th><th class="n">≥ 4 spacings: median STTC</th><th class="n">STTC window</th><th>Spikes</th><th class="n">Surrogates · jitter</th></tr></thead><tbody>`
+    + (th || `<tr><td colspan="11" style="color:var(--muted)">No recording selected</td></tr>`) + `</tbody>`;
+  $("cmpNoteC").textContent = !all.length ? "" : `${well === "*" ? "Pairs of every recorded well pooled (pairs are only formed within a well)" : "In well " + well}, with the Correlation parameters, period and active electrodes of each recording's tab. `
+    + `Neighbours: pairs at most 1.5 electrode spacings apart (diagonals included). Compare wells, not pairs: the pairs of one well are not independent.`;
+  crCmpProgress();
+}
 function drawSpider(id, rows, axes, scale, noAxes) {
   const cv = $(id), { ctx, W, H } = setup(cv), n = axes.length, hits = [];
   ctx.textAlign = "center"; ctx.fillStyle = C.muted;
   if (!rows.length) { ctx.fillText("Tick one or more recordings above", W / 2, H / 2); return hits; }
   if (!n) { ctx.fillText(noAxes, W / 2, H / 2); return hits; }
-  const cx = W / 2, cy = H / 2 + 4, R = Math.max(20, Math.min(W / 2 - 100, H / 2 - 62));
-  const ang = k => -Math.PI / 2 + k * 2 * Math.PI / n, pt = (k, f) => [cx + Math.cos(ang(k)) * R * f, cy + Math.sin(ang(k)) * R * f];
+  const ang = k => -Math.PI / 2 + k * 2 * Math.PI / n;
+  // radius: as large as the canvas allows while every side label stays inside it (labels measured in their own fonts)
+  const lw = a => { ctx.font = `600 14px ${C.font}`; let w = ctx.measureText(a.l1 || "").width; ctx.font = `13px ${C.font}`; return Math.max(w, ctx.measureText(a.l2 || "").width, ctx.measureText("0 – 0000").width); };
+  let R = Math.min(W / 2 - 100, H / 2 - 62);
+  axes.forEach((a, k) => { const dx = Math.abs(Math.cos(ang(k))); if (dx >= 0.2) R = Math.min(R, (W / 2 - 14 - lw(a)) / dx); });
+  R = Math.max(20, R);
+  const cx = W / 2, cy = H / 2 + 4, pt = (k, f) => [cx + Math.cos(ang(k)) * R * f, cy + Math.sin(ang(k)) * R * f];
   const maxOf = a => Math.max(0, ...rows.map(r => a.val(r)).filter(Number.isFinite));
   // outer ring of an axis: the round number at or above its largest value; "measure": shared by the methods of one measure
   const top = axes.map(a => niceCeil(scale === "measure" ? Math.max(...axes.filter(b => b.grp === a.grp).map(maxOf)) : maxOf(a)));
@@ -1288,6 +1422,29 @@ function drawSpider(id, rows, axes, scale, noAxes) {
     const x = e.target.closest("[data-close]"); if (x) return closeTab(x.dataset.close);
     const b = e.target.closest("[data-tab]"); if (b && b.dataset.tab !== CUR) activate(b.dataset.tab);
   });
+  // menu of the open recordings: a list under the button, as wide as the longest full name (up to the window)
+  const list = document.createElement("ul"); list.id = "tabMenuList"; list.className = "tabmenulist"; list.setAttribute("role", "listbox"); list.setAttribute("aria-label", "Open recordings"); list.hidden = true; document.body.append(list);
+  const menuClose = focusBtn => { if (list.hidden) return; list.hidden = true; const b = $("tabMenu"); if (b) { b.setAttribute("aria-expanded", "false"); if (focusBtn) b.focus(); } };
+  const menuPick = id => { menuClose(false); if (id !== CUR) activate(id); const b = $("tab-" + id); if (b) { const sc = b.closest(".tabscroll"); sc.scrollLeft += b.parentNode.getBoundingClientRect().left - sc.getBoundingClientRect().left - 4; } $("tabMenu") && $("tabMenu").focus(); };
+  const menuOpen = () => {
+    const b = $("tabMenu"); if (!b) return; const r = b.getBoundingClientRect();
+    list.innerHTML = TABS.map(t => `<li role="option" tabindex="-1" data-id="${t.id}" aria-selected="${t.id === CUR}">${esc(t.title)}</li>`).join("");
+    list.style.left = r.left + "px"; list.style.top = (r.bottom + 4) + "px"; list.style.minWidth = r.width + "px"; list.hidden = false; b.setAttribute("aria-expanded", "true");
+    const over = list.getBoundingClientRect().right - (innerWidth - 8); if (over > 0) list.style.left = Math.max(8, r.left - over) + "px";
+    (list.querySelector('[aria-selected="true"]') || list.firstElementChild).focus();
+  };
+  $("tabs").addEventListener("click", e => { if (e.target.closest("#tabMenu")) { list.hidden ? menuOpen() : menuClose(true); } });
+  $("tabs").addEventListener("keydown", e => { if (e.target.closest("#tabMenu") && ["ArrowDown", "ArrowUp"].includes(e.key)) { e.preventDefault(); menuOpen(); } });
+  list.addEventListener("click", e => { const li = e.target.closest("li[data-id]"); if (li) menuPick(li.dataset.id); });
+  list.addEventListener("keydown", e => {
+    const li = e.target.closest("li"); if (!li) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const n = e.key === "ArrowDown" ? li.nextElementSibling : li.previousElementSibling; if (n) n.focus(); }
+    else if (e.key === "Home" || e.key === "End") { e.preventDefault(); (e.key === "Home" ? list.firstElementChild : list.lastElementChild).focus(); }
+    else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); menuPick(li.dataset.id); }
+    else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); menuClose(true); }
+  });
+  document.addEventListener("pointerdown", e => { if (!list.hidden && !e.target.closest("#tabMenuList, #tabMenu")) menuClose(false); });
+  addEventListener("resize", () => menuClose(false)); addEventListener("scroll", () => menuClose(false), { passive: true });
   $("tabs").addEventListener("keydown", e => { // arrow keys move between tabs
     const b = e.target.closest("[data-tab]"); if (!b || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
     const ids = [...TABS.map(t => t.id), "cmp"], i = ids.indexOf(b.dataset.tab), j = (i + (e.key === "ArrowRight" ? 1 : -1) + ids.length) % ids.length;
@@ -1307,7 +1464,7 @@ function drawSpider(id, rows, axes, scale, noAxes) {
   });
   $("cmpIn").addEventListener("change", e => { const fs = [...e.target.files]; e.target.value = ""; openFiles(fs, false); });
   for (const id of ["cmpWell", "cmpScale", "cmpMeasN", "cmpMeasR", "cmpMeasD"]) $(id).addEventListener("change", drawCmp);
-  for (const [id, key] of [["cmpSpider", "hit"], ["cmpSpiderF", "hitF"]]) {
+  for (const [id, key] of [["cmpSpider", "hit"], ["cmpSpiderF", "hitF"], ["cmpSpiderC", "hitC"]]) {
     const sp = $(id);
     sp.addEventListener("mousemove", e => {
       const rc = sp.getBoundingClientRect(), x = e.clientX - rc.left, y = e.clientY - rc.top, H = CMP[key] || [];

@@ -9,16 +9,19 @@ under `src/AxionFileLoader`. All header CRC32 checksums are verified, as in the 
 
 ## `mea_pipeline.html` (new, in progress)
 
-This is a new page for our own analysis pipeline, independent of SAMS, built one panel at a time. Its styles are in `css/style.css`, which all the pages share. Its code is in three files in `js/`, loaded in this order:
+This is a new page for our own analysis pipeline, independent of SAMS, built one panel at a time. Its styles are in `css/style.css`, which all the pages share. Its code is in four files in `js/`, loaded in this order:
 - `js/spk_reader.js`: the `.spk` reader (`parseSpk`);
-- `js/analysis.js`: every function that computes a result, with an index at the top. These are the recording preparation, activity counts, waveform measures, firing statistics, network bursts and comparison values. They take the recording and the parameters as arguments and never read the page or draw. The verification scripts run this file in Node;
+- `js/analysis.js`: every function that computes a result, with an index at the top. These are the recording preparation, activity counts, waveform measures, firing statistics, network bursts, correlation between electrodes and comparison values. They take the recording and the parameters as arguments and never read the page or draw. The verification scripts run this file in Node;
+- `js/info.js`: the definitions shown by the info buttons (`INFO`), shared with the tutorial;
 - `js/mea_pipeline.js`: the page itself (state, drawing, controls, tabs).
+
+`tutorial.html` explains the page: how to use each panel, every info-box definition (read from `js/info.js`) and the analysis code step by step. Its code boxes show the source of the functions in `js/spk_reader.js` and `js/analysis.js` as loaded, so they always match the code that runs; the explanations around them are written by hand and need updating when a function changes. The built-in JavaScript functions in the code boxes (`Math.floor`, `new Set`, `.sort`…) open a popup with a short explanation and a link to MDN, and are all listed at the end of the page; their texts are in `js/js_glossary.js`. It is linked from the **Documentation** button of `index.html` and from the **Tutorial** button in the pipeline's header.
 
 They are plain scripts, not ES modules, so the page still works when opened straight from disk. Its `.spk` reader is the verified one (see [verification/](verification/README.md)): the page's parser is bit-identical to the Python reader on 7 recordings.
 
 Tabs:
-- **Open .spk…** accepts several files at once (drag and drop too). Each recording opens in its own tab, labelled with the file name, analysed with the default parameters; each tab keeps its own parameters, view and selection. The header stays the same for all tabs.
-- **Multi-recording analysis** sets selected recordings side by side (up to 8). **Add .spk files…** there analyses files that aren't open yet with the default parameters, each in a new tab; a file already open is not read again. Each recording uses the parameters of its own tab, and any that differ from the defaults are listed. When a selected recording was analysed with parameters other than the defaults, a warning says so (and whether the recordings differ from each other), and offers to re-analyse all open recordings with the default Firing statistics and Network bursts parameters, after a confirmation. It compares network bursts per method, for one well or all wells: count, rate (60 · count / period, per min) and median duration (end − start; all wells' bursts pooled). These appear in a spider plot (one axis per ticked measure and method, up to 9, and one outline per recording; each axis scaled to its own maximum or shared within a measure) and in a table. A second spider plot and table compare the firing of each recording: network firing rate (all spikes of the recorded electrodes / period, spikes/s), mean electrode firing rate (mean ± SD over the active electrodes, Hz) and the number of active electrodes (`firingCompare` in `js/analysis.js`).
+- **Open .spk…** accepts several files at once (drag and drop too). Each recording opens in its own tab, labelled with the file name, analysed with the default parameters; each tab keeps its own parameters, view and selection. The header stays the same for all tabs. The tab bar is split in two: two thirds of the width for the recordings, on the left (blue, scrolling sideways when there are many, with a menu beside the caption that lists every open recording and goes to the one chosen) and one third for the Multi-recording analysis, on the right (magenta); on phones the two parts are stacked.
+- **Multi-recording analysis** sets selected recordings side by side (up to 8). **Add .spk files…** there analyses files that aren't open yet with the default parameters, each in a new tab; a file already open is not read again. Each recording uses the parameters of its own tab, and any that differ from the defaults are listed. When a selected recording was analysed with parameters other than the defaults, a warning says so (and whether the recordings differ from each other), and offers to re-analyse all open recordings with the default Firing statistics, Network bursts and Correlation parameters, after a confirmation. It compares network bursts per method, for one well or all wells: count, rate (60 · count / period, per min) and median duration (end − start; all wells' bursts pooled). These appear in a spider plot (one axis per ticked measure and method, up to 9, and one outline per recording; each axis scaled to its own maximum or shared within a measure) and in a table. A second spider plot and table compare the firing of each recording: network firing rate (all spikes of the recorded electrodes / period, spikes/s), mean electrode firing rate (mean ± SD over the active electrodes, Hz) and the number of active electrodes (`firingCompare` in `js/analysis.js`). A third compares the correlation between electrodes: median STTC, % of correlated pairs and median STTC of neighbouring electrodes, with the pairs of all wells pooled or one well (`corrCompare`).
 
 Current panels in each recording's tab:
 - summary tiles;
@@ -50,13 +53,21 @@ Current panels in each recording's tab:
   - a "detector limit" note: the shortest interval in the file, below which the ISI histogram and autocorrelogram are empty because of the detector's dead time, not the neurons;
   - `python/firing_stats.py` computes the same statistics in Python, and `verification/compare_firing_stats.py` checks they match;
 - network bursts per well, on the pooled train of the well's active electrodes, over the period of Firing statistics, with three methods side by side:
-  1. ISI<sub>N</sub> (Bakkum et al. 2014): N spikes within θ<sub>N</sub>. The defaults are N = 10 and θ<sub>N</sub> = 25 ms, with ≥ 10 spikes on ≥ 3 electrodes (MEA-NAP's rule). **Valley** sets θ<sub>N</sub> from the ISI<sub>N</sub> histogram;
-  2. burst grouping (after Chiappalone 2006 / Pasquale 2010): single-electrode bursts (ISI ≤ 100 ms, ≥ 5 spikes) whose onsets are ≤ 100 ms apart, on ≥ 20 % of active electrodes;
-  3. recruitment: runs of 50 ms bins in which ≥ 25 % of active electrodes fire. This is an active-electrode-count detector of the kind reviewed by Välkki et al. 2017 (Front Comput Neurosci 11:40); the exact rule and the 50 ms / 25 % defaults are this pipeline's own, with no published reference;
+  1. ISI<sub>N</sub> ([Bakkum et al. 2014](https://doi.org/10.3389/fncom.2013.00193)): N spikes within θ<sub>N</sub>. The defaults are N = 10 and θ<sub>N</sub> = 25 ms, with ≥ 10 spikes on ≥ 3 electrodes (MEA-NAP's rule). **Valley** sets θ<sub>N</sub> from the ISI<sub>N</sub> histogram;
+  2. burst grouping (after [Chiappalone 2006](https://doi.org/10.1016/j.brainres.2006.03.049) / [Pasquale 2010](https://doi.org/10.1007/s10827-009-0175-1)): single-electrode bursts (ISI ≤ 100 ms, ≥ 5 spikes) whose onsets are ≤ 100 ms apart, on ≥ 20 % of active electrodes;
+  3. recruitment: runs of 50 ms bins in which ≥ 25 % of active electrodes fire. This is an active-electrode-count detector of the kind reviewed by [Välkki et al. 2017](https://doi.org/10.3389/fncom.2017.00040) (Front Comput Neurosci 11:40); the exact rule and the 50 ms / 25 % defaults are this pipeline's own, with no published reference;
   - every parameter is editable, and every method requires ≥ 3 electrodes;
   - a timeline shows electrodes firing per bin, the raster of the well and one lane per method. Navigate with an overview strip (drag), typed times, or by clicking a network burst to zoom on it;
   - ISI<sub>N</sub> histogram, agreement matrix between the methods, a per-well/per-method statistics table, and CSV export (all network bursts, summary);
   - `python/network_bursts.py` is the Python twin, and `verification/compare_network_bursts.py` checks they match;
+- correlation between electrodes, for every pair of active electrodes within a well, over the period of Firing statistics:
+  - measure: the spike time tiling coefficient (STTC, [Cutts & Eglen 2014](https://doi.org/10.1523/JNEUROSCI.2767-14.2014)), with a window of ±10 ms. Unlike cross-correlogram peaks (the correlation index), it does not grow with the firing rate, so recordings with different rates can be compared;
+  - all spikes, or only the spikes (and time) outside the network bursts of one method, to separate fine synchrony from the bursts themselves;
+  - significance: 19 surrogates with every spike jittered by up to ±50 ms (fixed seed); a pair is correlated when its STTC beats all of them (p ≤ 0.05);
+  - a matrix of the pairs (STTC above the diagonal, correlated pairs below), STTC against inter-electrode distance (in electrode spacings, with the median per distance), a per-well table (median and mean STTC, % correlated pairs, median STTC of neighbours and of pairs ≥ 4 spacings apart) and CSV export of every pair;
+  - computed in the background, a slice at a time, only while the panel is open or the recording is compared;
+  - the design of following pairwise correlation over development in culture follows [Chiappalone 2006](https://doi.org/10.1016/j.brainres.2006.03.049);
+  - `python/correlation.py` is the Python twin, and `verification/compare_correlation.py` checks they match;
 - recording details.
 
 ## HTML only: no installation
@@ -77,6 +88,7 @@ They are in the `python/` folder. To import them from a script in another folder
 | `python/axion_sort.py` | SAMS-style spike sorting (PCA, clustering, template merge) in Python/numpy, for scripts and batch runs. It is the twin of the former viewer's sorter; see [docs/pca_spike_sorting.md](docs/pca_spike_sorting.md). |
 | `python/firing_stats.py` | Python twin of the pipeline's firing statistics (checked by `verification/compare_firing_stats.py`). |
 | `python/network_bursts.py` | Python twin of the pipeline's network bursts (checked by `verification/compare_network_bursts.py`). |
+| `python/correlation.py` | Python twin of the pipeline's correlation between electrodes, STTC (checked by `verification/compare_correlation.py`). |
 
 ```bash
 python3 python/axion_spk.py path/to/file.spk --csv spikes.csv --npz spikes.npz
