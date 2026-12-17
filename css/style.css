@@ -6,8 +6,8 @@
 /* ---- Colour tokens: light, dark by system preference, dark chosen with the Theme button ---- */
 :root {
   color-scheme: light;
-  --page: #e6e5df; --surface: #ffffff; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781; --grid: #e1e0d9;
-  --axis: #c3c2b7; --border: rgba(11,11,11,0.18); --panel-head: #e5eef9; --panel-shadow: 0 1px 3px rgba(11,11,11,.10), 0 1px 2px rgba(11,11,11,.06); --accent: #2a78d6; --accent-wash: rgba(42,120,214,0.10); --empty: #f0efec; --critical: #d03b3b; --warning: #a35f00; --warning-wash: rgba(237,161,0,0.12);
+  --page: #f3f4f5; /* light neutral grey: calm background */ --surface: #ffffff; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781; --grid: #e1e0d9;
+  --axis: #c3c2b7; --border: rgba(11,11,11,0.18); --panel-head: #d5e3f5; --panel-shadow: 0 1px 3px rgba(11,11,11,.10), 0 1px 2px rgba(11,11,11,.06); --accent: #2a78d6; --accent-wash: rgba(42,120,214,0.10); --empty: #f0efec; --critical: #d03b3b; --warning: #a35f00; --warning-wash: rgba(237,161,0,0.12);
   --meas-n: #0f6e6e; --meas-r: #7445b0; --meas-d: #9a5a00; --tab-rec: #2a6fc4; --tab-rec-wash: rgba(42,111,196,0.07); --tab-cmp: #a0367a; --tab-cmp-wash: rgba(160,54,122,0.07); /* spider labels: count, rate, median duration */
   --mean: #008300; --font: system-ui, -apple-system, "Segoe UI", sans-serif;
   --nb1: #0072b2; --nb2: #d48a00; --nb3: #b5589a;
@@ -19,7 +19,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --page: #000000; --surface: #262624; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #9a9892; --grid: #3a3a37;
+    --page: #161718; /* dark grey rather than pure black */ --surface: #262624; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #9a9892; --grid: #3a3a37;
     --axis: #4a4a46; --border: rgba(255,255,255,0.24); --panel-head: #1c2a3c; --panel-shadow: 0 0 0 1px rgba(255,255,255,0.04), 0 2px 6px rgba(0,0,0,.6); --accent: #3987e5; --accent-wash: rgba(57,135,229,0.16); --empty: #333331; --warning: #f0b44a; --warning-wash: rgba(240,180,74,0.12); --meas-n: #5cc8c8; --meas-r: #b9a2ec; --meas-d: #f0b44a; --tab-rec: #6aa6ee; --tab-rec-wash: rgba(106,166,238,0.08); --tab-cmp: #e58cc4; --tab-cmp-wash: rgba(229,140,196,0.08);
     --nb1: #56b4e9; --nb2: #e69f00; --nb3: #d982bd;
     --seq-0: #0d366b; --seq-1: #104281; --seq-2: #184f95; --seq-3: #256abf; --seq-4: #3987e5; --seq-5: #6da7ec;
@@ -30,7 +30,7 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --page: #000000; --surface: #262624; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #9a9892; --grid: #3a3a37;
+  --page: #161718; /* dark grey rather than pure black */ --surface: #262624; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #9a9892; --grid: #3a3a37;
   --axis: #4a4a46; --border: rgba(255,255,255,0.24); --panel-head: #1c2a3c; --panel-shadow: 0 0 0 1px rgba(255,255,255,0.04), 0 2px 6px rgba(0,0,0,.6); --accent: #3987e5; --accent-wash: rgba(57,135,229,0.16); --empty: #333331; --warning: #f0b44a; --warning-wash: rgba(240,180,74,0.12); --meas-n: #5cc8c8; --meas-r: #b9a2ec; --meas-d: #f0b44a; --tab-rec: #6aa6ee; --tab-rec-wash: rgba(106,166,238,0.08); --tab-cmp: #e58cc4; --tab-cmp-wash: rgba(229,140,196,0.08);
   --nb1: #56b4e9; --nb2: #e69f00; --nb3: #d982bd;
   --seq-0: #0d366b; --seq-1: #104281; --seq-2: #184f95; --seq-3: #256abf; --seq-4: #3987e5; --seq-5: #6da7ec;
@@ -71,9 +71,12 @@ table { border-collapse: collapse; width: 100%; font-size: 15px; }
 :where(.page-mea) header { display: flex; align-items: center; gap: 12px 16px; padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--surface); flex-wrap: wrap; }
 :where(.page-mea) button:focus-visible, :where(.page-mea) .btn:focus-within, :where(.page-mea) select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 :where(.page-mea) input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-:where(.page-mea) .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 16px; }
-:where(.page-mea) .tile { background: var(--surface); border: 1px solid var(--border); box-shadow: var(--panel-shadow); border-radius: 12px; padding: 12px 14px; min-width: 0; }
-:where(.page-mea) .tile .s { color: var(--ink-2); font-size: 14px; overflow-wrap: anywhere; }
+:where(.page-mea) .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; margin-bottom: 12px; }
+:where(.page-mea) .tile { background: var(--surface); border: 1px solid var(--border); box-shadow: var(--panel-shadow); border-radius: 10px; padding: 6px 12px; min-width: 0; } /* compact: label and value on one line, details on a second */
+:where(.page-mea) .tile .kv1 { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 8px; min-width: 0; } /* a value too long for the line moves under its label rather than being cut */
+:where(.page-mea) .tile .k { flex: none; font-size: 13px; }
+:where(.page-mea) .tile .v { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+:where(.page-mea) .tile .s { color: var(--ink-2); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* one line; the full text is in the tooltip */
 :where(.page-mea) .card { background: var(--surface); border: 1px solid var(--border); box-shadow: var(--panel-shadow); border-radius: 12px; padding: 14px 16px; min-width: 0; margin-bottom: 16px; }
 :where(.page-mea) .card h3 { margin: 0; font-size: 19px; font-weight: 600; }
 :where(.page-mea) .card > .toolbar:first-child, :where(.page-mea) details.card > summary { background: var(--panel-head); margin: -14px -16px 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); border-radius: 11px 11px 0 0; } /* title band of each panel */
@@ -158,7 +161,7 @@ table { border-collapse: collapse; width: 100%; font-size: 15px; }
 :where(.page-mea) .kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-top: 10px; }
 :where(.page-mea) td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; overflow-wrap: anywhere; }
 :where(.page-mea) .kv td:first-child { color: var(--ink-2); width: 42%; }
-@media (max-width: 600px) { :where(.page-mea) .tile .v { font-size: 21px; } }
+@media (max-width: 600px) { :where(.page-mea) .tile .v { font-size: 14px; } }
 
 /* ---- MEA pipeline: tabs and Multi-recording analysis ---- */
 :where(.page-mea) .topbar { position: sticky; top: 0; z-index: 30; background: var(--surface); } /* title, file name and tabs stay at the top while the page scrolls */
@@ -170,6 +173,8 @@ table { border-collapse: collapse; width: 100%; font-size: 15px; }
 :where(.page-mea) .subpanel { min-width: 0; }
 :where(.page-mea) .subpanel + .subpanel { border-left: 1px solid var(--grid); padding-left: 20px; }
 :where(.page-mea) .subpanel h3 { font-size: 16px; }
+:where(.page-mea) .replaybox { margin-top: 10px; padding-bottom: 14px; border-bottom: 1px solid var(--grid); } /* activity replay: top strip of the plate map panel */
+:where(.page-mea) .replaybox h3 { font-size: 16px; }
 @media (max-width: 1000px) { :where(.page-mea) .pair { grid-template-columns: minmax(0, 1fr); } :where(.page-mea) .subpanel + .subpanel { border-left: 0; padding-left: 0; border-top: 1px solid var(--grid); padding-top: 14px; } } /* narrow windows: one above the other */
 :where(.page-mea) .tabs { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); padding: 0 20px; background: var(--surface); } /* left two thirds: one tab per recording; right third: Multi-recording analysis */
 :where(.page-mea) .tabgrp { display: flex; align-items: flex-end; gap: 2px; min-width: 0; padding: 6px 8px 0; overflow: auto hidden; scrollbar-width: thin; box-shadow: inset 0 -1px 0 var(--border); } /* the line under the tabs; the open tab covers it */
@@ -185,6 +190,9 @@ table { border-collapse: collapse; width: 100%; font-size: 15px; }
 :where(.page-mea) .tabmenulist li { padding: 6px 10px; border-radius: 6px; white-space: nowrap; color: var(--ink); cursor: pointer; }
 :where(.page-mea) .tabmenulist li:hover, :where(.page-mea) .tabmenulist li:focus { background: var(--accent-wash); outline: none; }
 :where(.page-mea) .tabmenulist li[aria-selected="true"] { color: var(--tab-rec); font-weight: 600; }
+:where(.page-mea) .secmenu { display: inline-flex; align-items: center; gap: 6px; } /* menu of the page sections, in the sticky header */
+:where(.page-mea) .tabmenulist li.sub { padding-left: 26px; color: var(--ink-2); } /* parts of a panel */
+:where(.page-mea) .tabmenulist li.sub[aria-selected="true"] { color: var(--tab-rec); }
 :where(.page-mea) .tabnone { align-self: center; color: var(--muted); font-size: 14px; font-style: italic; }
 :where(.page-mea) .tab { display: flex; align-items: center; flex: none; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; box-shadow: inset 0 3px 0 transparent; }
 :where(.page-mea) .tab.on { background: var(--page); border-color: var(--border); box-shadow: inset 0 3px 0 var(--tabc); }

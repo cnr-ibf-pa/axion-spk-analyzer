@@ -52,7 +52,7 @@ function drawTiles() {
     ["Wells recorded", `${F.recordedWells.size} / ${F.geo.WR * F.geo.WC}`, treat.length ? "Treatments: " + treat.join(", ") : "no treatment labels"],
   ];
   $("recName").textContent = F.name; $("recName").title = F.name;
-  $("tiles").innerHTML = tiles.map(([k, v, s]) => `<div class="tile"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div><div class="s">${esc(s)}</div></div>`).join("");
+  $("tiles").innerHTML = tiles.map(([k, v, s]) => `<div class="tile"><div class="kv1"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div><div class="s" title="${esc(s)}">${esc(s)}</div></div>`).join("");
 }
 
 /* =====================================================================
@@ -480,6 +480,7 @@ const fmtClock = t => { const m = Math.floor(t / 60), s = t - m * 60; return `${
 const fmtWin = s => s >= 1 ? fmt(s, 2) + " s" : fmt(s * 1000, 0) + " ms";
 
 function drawTimeline() { // population spike rate over the whole recording (all recorded electrodes)
+  if (folded("mapCard")) return; // collapsed panel: its canvases have no size; drawn when it is opened again
   const cv = $("tl"), { ctx, W, H } = setup(cv), pw = W - RL - RR, T = 4, B = 18, ph = H - T - B;
   const nb = Math.max(20, Math.min(1200, Math.floor(pw / 2))), bw = F.duration / nb, bins = new Float64Array(nb);
   for (let i = 0; i < F.n; i++) bins[Math.min(nb - 1, Math.floor(F.times[i] / bw))]++;
@@ -542,7 +543,7 @@ function seek(t) { P.t = Math.min(Math.max(0, t), F.duration); P.active = true; 
   tl.addEventListener("pointerup", () => { drag = false; }); tl.addEventListener("pointercancel", () => { drag = false; });
   tl.addEventListener("mouseleave", hideTip);
   document.addEventListener("keydown", e => {
-    if (!F || /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(e.target.tagName) || e.target === $("plate")) return;
+    if (!F || folded("mapCard") || /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(e.target.tagName) || e.target === $("plate")) return; // the replay is hidden while its panel is collapsed
     if (e.code === "Space") { e.preventDefault(); P.playing ? pause() : play(); }
     else if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); seek(P.t + (e.shiftKey ? 10 : 1) * P.win * (e.key === "ArrowRight" ? 1 : -1)); }
   });
@@ -1123,6 +1124,7 @@ const collSaved = (() => { try { return new Set(JSON.parse(localStorage.getItem(
 function setCollapsed(id, on) {
   const card = $(id), b = card.querySelector(".coll");
   card.classList.toggle("collapsed", on); b.setAttribute("aria-expanded", String(!on)); b.title = on ? "Show this panel" : "Hide this panel";
+  if (on && id === "mapCard" && P.playing) pause(); // no replay running out of sight
   on ? collSaved.add(id) : collSaved.delete(id);
   try { localStorage.setItem(COLL_KEY, JSON.stringify([...collSaved])); } catch (e) {}
 }
@@ -1445,6 +1447,44 @@ function drawSpider(id, rows, axes, scale, noAxes) {
   });
   document.addEventListener("pointerdown", e => { if (!list.hidden && !e.target.closest("#tabMenuList, #tabMenu")) menuClose(false); });
   addEventListener("resize", () => menuClose(false)); addEventListener("scroll", () => menuClose(false), { passive: true });
+  // menu of the page sections (sticky header): scrolls to a panel, opening it first if it is folded
+  const SECTIONS = [["mapCard", "Activity replay, plate map and spike raster"], ["replayCard", "Activity replay", 1], ["plateCard", "Plate map", 1], ["rasterCard", "Spike raster", 1],
+    ["wfCard", "Waveforms per electrode"], ["fsCard", "Firing statistics"], ["nbCard", "Network bursts"], ["crCard", "Correlation between electrodes"], ["infoCard", "Recording details"]];
+  const sec = document.createElement("ul"); sec.id = "secMenuList"; sec.className = "tabmenulist"; sec.setAttribute("role", "listbox"); sec.setAttribute("aria-label", "Page sections"); sec.hidden = true; document.body.append(sec);
+  const headBottom = () => $("appHead").getBoundingClientRect().bottom;
+  const secNow = () => { // the section at the top of the view, under the sticky header
+    let cur = SECTIONS[0][0]; const y = headBottom() + 12;
+    for (const [id] of SECTIONS) { const r = $(id).getBoundingClientRect(); if (r.height && r.top <= y) cur = id; }
+    return cur;
+  };
+  const secClose = focusBtn => { if (sec.hidden) return; sec.hidden = true; $("secMenu").setAttribute("aria-expanded", "false"); if (focusBtn) $("secMenu").focus(); };
+  const secGo = id => {
+    secClose(false); const el = $(id), card = el.closest(".card");
+    if (card.id === "infoCard") card.open = true;
+    else if (card.classList.contains("collapsed")) { setCollapsed(card.id, false); collButtons(); redrawCharts(); }
+    requestAnimationFrame(() => {
+      window.scrollTo({ top: Math.max(0, scrollY + el.getBoundingClientRect().top - headBottom() - 10), behavior: "smooth" });
+      const t = el.querySelector("h3, summary"); if (t) { t.setAttribute("tabindex", "-1"); t.focus({ preventScroll: true }); }
+    });
+  };
+  const secOpen = () => {
+    const b = $("secMenu"), r = b.getBoundingClientRect(), now = secNow();
+    sec.innerHTML = SECTIONS.map(([id, label, part]) => `<li role="option" tabindex="-1" data-id="${id}"${part ? ' class="sub"' : ""} aria-selected="${id === now}">${label}${$(id).closest(".card").classList.contains("collapsed") ? ' <span style="color:var(--muted)">(folded)</span>' : ""}</li>`).join("");
+    sec.hidden = false; sec.style.top = (r.bottom + 4) + "px"; sec.style.left = Math.max(8, Math.min(r.left, innerWidth - 8 - sec.offsetWidth)) + "px"; b.setAttribute("aria-expanded", "true");
+    (sec.querySelector('[aria-selected="true"]') || sec.firstElementChild).focus({ preventScroll: true });
+  };
+  $("secMenu").addEventListener("click", () => sec.hidden ? secOpen() : secClose(true));
+  $("secMenu").addEventListener("keydown", e => { if (["ArrowDown", "ArrowUp"].includes(e.key)) { e.preventDefault(); secOpen(); } });
+  sec.addEventListener("click", e => { const li = e.target.closest("li[data-id]"); if (li) secGo(li.dataset.id); });
+  sec.addEventListener("keydown", e => {
+    const li = e.target.closest("li"); if (!li) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const n = e.key === "ArrowDown" ? li.nextElementSibling : li.previousElementSibling; if (n) n.focus(); }
+    else if (e.key === "Home" || e.key === "End") { e.preventDefault(); (e.key === "Home" ? sec.firstElementChild : sec.lastElementChild).focus(); }
+    else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); secGo(li.dataset.id); }
+    else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); secClose(true); }
+  });
+  document.addEventListener("pointerdown", e => { if (!sec.hidden && !e.target.closest("#secMenuList, #secMenu")) secClose(false); });
+  addEventListener("resize", () => secClose(false)); addEventListener("scroll", () => secClose(false), { passive: true });
   $("tabs").addEventListener("keydown", e => { // arrow keys move between tabs
     const b = e.target.closest("[data-tab]"); if (!b || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
     const ids = [...TABS.map(t => t.id), "cmp"], i = ids.indexOf(b.dataset.tab), j = (i + (e.key === "ArrowRight" ? 1 : -1) + ids.length) % ids.length;

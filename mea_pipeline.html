@@ -28,13 +28,15 @@
 
   <section id="app" hidden>
     <div class="apphead" id="appHead">
-      <div class="recrow"><h2 class="recname" id="recName"></h2><span class="grow"></span><button id="collAll" type="button" title="Fold every panel from the plate map down to its title">Collapse all</button><button id="expAll" type="button" title="Open every panel from the plate map down">Expand all</button></div>
+      <div class="recrow"><h2 class="recname" id="recName"></h2><span class="grow"></span><button type="button" class="secmenu" id="secMenu" aria-haspopup="listbox" aria-expanded="false" title="Go to a section of the page (opens it if folded)">Sections <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button id="collAll" type="button" title="Fold every panel from the activity replay down to its title">Collapse all</button><button id="expAll" type="button" title="Open every panel from the activity replay down">Expand all</button></div>
       <div class="tiles" id="tiles"></div>
     </div>
 
-    <div class="card" id="replayCard">
+    <div class="card" id="mapCard"> <!-- activity replay, plate map and spike raster in one panel, collapsed and expanded together -->
+      <div class="toolbar"><h3>Activity replay, plate map and spike raster</h3></div>
+    <div class="replaybox" id="replayCard"> <!-- activity replay: drives the plate map and the raster playhead -->
       <div class="toolbar">
-        <h3>Activity replay</h3><span class="grow"></span>
+        <h3 class="subh">Activity replay</h3><span class="grow"></span>
         <button id="playBtn" title="Play / pause (Space)">▶ Play</button>
         <button id="stopBtn" title="Stop and show the whole-recording map again" disabled>■ Stop</button>
         <label>Speed <select id="speedSel"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="5">5×</option><option value="10">10×</option><option value="30">30×</option><option value="60">60×</option></select></label>
@@ -44,9 +46,6 @@
       <div class="sub">During replay the plate map shows, for each electrode, the number of spikes in the activity window ending at the playhead: a plain count, no smoothing. Timeline: spikes/s over the whole plate · click or drag it to move the playhead · Space plays or pauses · ← → step one window (Shift: ten) · <span id="replayInfo"></span></div>
       <div class="tlwrap"><canvas id="tl" aria-label="Spike rate over the whole recording; click to move the playhead"></canvas><canvas id="tlPH" class="overlay"></canvas></div>
     </div>
-
-    <div class="card" id="mapCard"> <!-- plate map and spike raster in one panel, collapsed and expanded together -->
-      <div class="toolbar"><h3>Plate map and spike raster</h3></div>
       <div class="pair" id="mapPair"> <!-- plate map sized to the plate; the raster takes the rest of the width -->
     <div class="subpanel" id="plateCard">
       <div class="toolbar">
@@ -104,7 +103,7 @@
       <div class="sub" id="wfSub"></div>
       <div class="wfgrid">
         <div>
-          <h4>Selected electrode</h4>
+          <h4>Selected electrode <button class="ib" data-info="wfPolarity" aria-label="Why most spikes point down and some point up" title="Why most spikes point down and some point up">i</button></h4>
           <canvas id="wfMain" aria-label="Waveforms of the selected electrode with mean and SD"></canvas>
           <div class="legend"><span><span class="sw" style="background:var(--ink-2);opacity:.5"></span> spikes</span><span><span class="sw" style="background:var(--mean);height:4px;border:0"></span> mean (dots = recorded samples)</span><span><span class="sw" style="background:var(--mean);opacity:.25"></span> ± 1 SD</span><span><span class="sw" style="background:var(--critical);height:3px;border:0"></span> detection threshold</span></div>
           <div class="wfstats" id="wfStats"></div>
@@ -229,7 +228,7 @@
       </div>
     </div>
 
-    <details class="card">
+    <details class="card" id="infoCard">
       <summary>Recording details</summary>
       <div class="kv" id="info"></div>
     </details>

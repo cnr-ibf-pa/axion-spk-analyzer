@@ -133,7 +133,8 @@
   <li><b>Active electrodes</b>: here simply electrodes with at least one spike, out of the recorded ones. (Firing statistics uses a stricter rule: see <i>Active electrode</i> below.)</li>
   <li><b>Duration</b>, start date and time; <b>Sampling rate</b> and samples per spike; <b>Plate</b> type and layout; <b>Wells recorded</b> and their treatments.</li>
 </ul>
-<p>Every panel from the plate map down can be folded to its title with its arrow, or all at once with <b>Collapse all</b> / <b>Expand all</b>. A folded panel is not computed or drawn until it is opened.</p>
+<p>Every panel from the activity replay down can be folded to its title with its arrow, or all at once with <b>Collapse all</b> / <b>Expand all</b>. A folded panel is not computed or drawn until it is opened.</p>
+<p>The <b>Sections</b> menu beside these buttons lists every panel, and the replay, plate map and raster inside the first one. Choosing an entry scrolls to it, opening it first if it is folded; the section now at the top of the page is highlighted. It works with the keyboard too: <kbd>↓</kbd> opens it, <kbd>↑</kbd> <kbd>↓</kbd> move, <kbd>Enter</kbd> goes, <kbd>Esc</kbd> closes.</p>
 <h3>The code</h3>
 <p><code>prepare(R)</code> runs once per file and adds to <code>R</code> everything the panels share:</p>
 <ol>
@@ -154,6 +155,7 @@
 <!-- ================================================================ -->
 <section id="replay">
 <h2>4 · Activity replay</h2>
+<p>The replay is the top strip of the panel that also holds the plate map and the spike raster (section 5), so the three are folded and opened together. While the panel is folded the replay is paused and its keys do nothing.</p>
 <h3>Using it</h3>
 <ul>
   <li><b>Play</b> runs the recording; the plate map then shows, for every electrode, how many spikes it fired in the last <b>Activity window</b> (10 ms – 1 s). <b>Speed</b> sets how fast the recording plays (0.1× – 60× real time).</li>
@@ -199,7 +201,7 @@
   <li><b>Y scale</b>: the same range for every electrode of the well, or each electrode its own range.</li>
   <li>Under the plot: trough, peak and peak-to-peak of the mean waveform, the time from trough to next peak, the detector's noise SD and threshold, and the signal-to-noise ratio.</li>
 </ul>
-<div class="defs" data-info="wfTtp wfNoise wfSnr"></div>
+<div class="defs" data-info="wfPolarity wfTtp wfNoise wfSnr"></div>
 <h3>The code</h3>
 <p><b>Which spikes.</b> The page function <code>windowSpikes(c)</code> takes electrode <i>c</i>'s spikes inside the raster window with two binary searches on <code>R.perCh[c]</code>. When there are more than the number to draw, <code>pickSpikes</code> takes them evenly through the window (index <code>⌊k · n / max⌋</code>), not at random, so the same window always shows the same spikes.</p>
 <p><code>readSpike(R, i)</code> reads spike <i>i</i>'s samples and converts them to µV (integer × <code>VoltageScale</code> × 10⁶).</p>

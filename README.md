@@ -24,14 +24,14 @@ Tabs:
 - **Multi-recording analysis** sets selected recordings side by side (up to 8). **Add .spk files…** there analyses files that aren't open yet with the default parameters, each in a new tab; a file already open is not read again. Each recording uses the parameters of its own tab, and any that differ from the defaults are listed. When a selected recording was analysed with parameters other than the defaults, a warning says so (and whether the recordings differ from each other), and offers to re-analyse all open recordings with the default Firing statistics, Network bursts and Correlation parameters, after a confirmation. It compares network bursts per method, for one well or all wells: count, rate (60 · count / period, per min) and median duration (end − start; all wells' bursts pooled). These appear in a spider plot (one axis per ticked measure and method, up to 9, and one outline per recording; each axis scaled to its own maximum or shared within a measure) and in a table. A second spider plot and table compare the firing of each recording: network firing rate (all spikes of the recorded electrodes / period, spikes/s), mean electrode firing rate (mean ± SD over the active electrodes, Hz) and the number of active electrodes (`firingCompare` in `js/analysis.js`). A third compares the correlation between electrodes: median STTC, % of correlated pairs and median STTC of neighbouring electrodes, with the pairs of all wells pooled or one well (`corrCompare`).
 
 Current panels in each recording's tab:
-- summary tiles;
-- an activity replay, which drives the plate map:
+- summary tiles, with a **Sections** menu beside Collapse all / Expand all that scrolls to any panel (or to the replay, plate map or raster), opening it first if it is folded;
+- one panel holding the activity replay (top strip), the plate map and the spike raster; folding the panel pauses the replay and turns off its keys. The replay drives the plate map:
   - controls: play/pause (Space), stop, speeds from 0.1× to 60×, and ← → to step one activity window (Shift: ten);
   - the timeline shows spikes/s over the whole recording; click or drag it to move the playhead;
   - at the playhead, each electrode shows the number of spikes it fired in the preceding activity window (10 ms – 1 s, default 100 ms). This is a plain count in the causal window (t − Δ, t], with no smoothing kernel.
   - the colour scale is fixed for the whole replay, saturating at the 99th percentile of non-zero counts;
   - the raster shows the playhead, and its window follows it;
-- the plate map and the spike raster side by side in one panel (collapsed and expanded together; the plate takes only the width it needs, the raster the rest; stacked on windows narrower than 1000 px):
+- below the replay, the plate map and the spike raster side by side (the plate takes only the width it needs, the raster the rest; stacked on windows narrower than 1000 px):
 - a plate map coloured by firing rate (linear or log scale), spike count or median peak-to-peak amplitude, showing AxIS well treatments, with hover details and electrode selection by click or arrow keys;
 - a spike raster with a population-rate strip:
   - zoom by dragging, ◀ ▶ to move, "Zoom out", "Whole recording", or typed start and end times (seconds or m:ss);
