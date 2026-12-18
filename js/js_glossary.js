@@ -21,6 +21,8 @@ const JS_GLOSSARY = {
   "Math.hypot": ["Math.hypot(x, y)", "The length √(x² + y²): here the distance between two electrodes from their row and column differences.", "Global_Objects/Math/hypot"],
   "Math.imul":  ["Math.imul(a, b)", "Multiplies two numbers as 32-bit integers, keeping the low 32 bits of the product, as C would. Used by the random-number generator <code>crRng</code> so that it gives the same sequence everywhere.", "Global_Objects/Math/imul"],
   "Math.sqrt":  ["Math.sqrt(x)", "Square root (NaN for negative <i>x</i>, which is why the SD code clamps the variance at 0 first).", "Global_Objects/Math/sqrt"],
+  "Math.exp":   ["Math.exp(x)", "e to the power <i>x</i> (e ≈ 2.718): the exponential used in the fitted rise and decay of the network-burst shape.", "Global_Objects/Math/exp"],
+  "Math.log":   ["Math.log(x)", "Natural logarithm (base e); used to space the trial time constants evenly on a log scale.", "Global_Objects/Math/log"],
   // ---- static helpers ----
   "Array.from":   ["Array.from(source, mapFn?)", "Builds a new ordinary array from anything with a length or that can be iterated (a typed array, a Set, <code>{length: n}</code>). The optional <code>mapFn(value, index)</code> transforms each element on the way.", "Global_Objects/Array/from"],
   "TypedArray.from": ["Float64Array.from(source, mapFn?) · Int32Array.from · Uint32Array.from", "Like <code>Array.from</code>, but builds a typed array: every value is converted to that type (a Float64Array keeps doubles; an Int32Array keeps whole numbers, dropping fractions).", "Global_Objects/TypedArray/from"],

@@ -14,7 +14,8 @@ t1 = float(sys.argv[4]) if len(sys.argv) > 4 else None
 page = json.load(open(js))
 el, _ = firing_stats(read_spk(spk), t0, t1)
 pairs = [("N", "N"), ("rate", "rate"), ("active", "active"), ("fano", "fano"), ("nIsi", "n_isi"), ("meanIsi", "mean_isi"),
-         ("medIsi", "median_isi"), ("cv", "cv"), ("cv2", "cv2"), ("lv", "lv"), ("shortPct", "short_pct")]
+         ("medIsi", "median_isi"), ("cv", "cv"), ("cv2", "cv2"), ("lv", "lv"), ("shortPct", "short_pct"),
+         ("bursts", "bursts"), ("burstRate", "burst_rate"), ("burstDur", "burst_dur"), ("burstIbi", "burst_ibi"), ("burstSpikes", "burst_spikes"), ("randomPct", "random_pct")]
 worst = {p: 0.0 for p, _ in pairs}; bad = []
 for lab, s in page.items():
     r = el[lab]
@@ -28,5 +29,5 @@ for lab, s in page.items():
         if rel > 1e-9: bad.append(f"{lab} {pk}: page {a} python {b}")
 print(f"{os.path.basename(spk)}: {len(page)} electrodes with spikes compared (period {t0} – {t1 or 'end'} s)")
 for k, v in worst.items():
-    print(f"  {k:9s} largest relative difference {v:.2e}")
+    print(f"  {k:11s} largest relative difference {v:.2e}")
 print("  RESULT:", "IDENTICAL (within 1e-9)" if not bad else f"{len(bad)} DIFFERENCES: " + "; ".join(bad[:5]))

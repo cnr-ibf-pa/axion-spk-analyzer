@@ -14,14 +14,18 @@ page = json.load(open(js))
 sf = read_spk(spk)
 py = network_bursts(sf, t0, t1)
 bad, worst, nb_total = [], 0.0, {m: 0 for m in METHODS}
-def close(a, b, what):
-    global worst
-    if a is None or (isinstance(b, float) and math.isnan(b)):
-        if not (a is None and isinstance(b, float) and math.isnan(b)): bad.append(f"{what}: page {a} python {b}")
+worst_fit, n_prof, n_fit = 0.0, 0, 0
+FIT_TOL = 1e-6   # fitted tau, A and r2: the golden-section search may end a few ulps apart (exp, summation order)
+def close(a, b, what, tol=1e-9, fit=False):
+    global worst, worst_fit
+    b = None if b is None else float(b)
+    if a is None or b is None or math.isnan(b):
+        if not (a is None and (b is None or math.isnan(b))): bad.append(f"{what}: page {a} python {b}")
         return
     rel = abs(a - b) / max(1e-300, abs(b)) if b else abs(a)
-    worst = max(worst, rel)
-    if rel > 1e-9: bad.append(f"{what}: page {a} python {b}")
+    if fit: worst_fit = max(worst_fit, rel)
+    else: worst = max(worst, rel)
+    if rel > tol: bad.append(f"{what}: page {a} python {b}")
 py = {w: r for w, r in py.items() if r["active"]}
 if set(page) != set(py): bad.append(f"wells differ: page {sorted(page)} python {sorted(py)}")
 for w in sorted(set(page) & set(py)):
@@ -41,7 +45,28 @@ for w in sorted(set(page) & set(py)):
     # ISI_N histogram (exact counts) and the proposed valley threshold
     if p["hist"] != [float(x) for x in q["isin_hist"]]: bad.append(f"{w}: ISI_N histograms differ")
     close(p["valley"], q["isin_valley"], f"{w} ISI_N valley")
+    # average network-burst profile per method
+    for m in METHODS:
+        x, y = p["profile"][m], q["profile"][m]
+        what = f"{w} {m} profile"
+        if x["n"] != y["n"]: bad.append(f"{what}: page {x['n']} python {y['n']} bursts"); continue
+        for k, kk in [("half", "half"), ("base", "base"), ("peakRate", "peak_rate"), ("rise1090", "rise1090"), ("decay9010", "decay9010")]:
+            close(x[k], y[kk], f"{what} {k}")
+        if len(x["norm"]) != len(y["norm"]): bad.append(f"{what}: profile lengths differ"); continue
+        for arr in ("rate", "norm"):
+            for i, (u, v) in enumerate(zip(x[arr], y[arr])):
+                close(u, v, f"{what} {arr}[{i}]")
+        for side, idx in (("rise", "riseIdx"), ("decay", "decayIdx")):
+            fx, fy = x[side], y[side]
+            if (fx is None) != (fy is None): bad.append(f"{what} {side}: page {fx} python {fy}"); continue
+            if fx is None: continue
+            for k in ("tau", "A", "r2"): close(fx[k], fy[k], f"{what} {side} {k}", FIT_TOL, fit=True)
+            close(fx["t0"], fy["t0"], f"{what} {side} t0")
+            for i in (0, 1): close(x[idx][i], y[side + "_idx"][i], f"{what} {idx}[{i}]")
+            n_fit += fx["tau"] is not None
+        n_prof += 1
 print(f"{os.path.basename(spk)}: {len(py)} wells with active electrodes (period {t0} – {t1 or 'end'} s)")
 print("  network bursts compared:", ", ".join(f"{m} {n}" for m, n in nb_total.items()))
-print(f"  summaries and agreement: largest relative difference {worst:.2e}")
-print("  RESULT:", "IDENTICAL (bursts exact, summaries within 1e-9)" if not bad else f"{len(bad)} DIFFERENCES: " + "; ".join(bad[:5]))
+print(f"  summaries, agreement and profiles: largest relative difference {worst:.2e}")
+print(f"  profiles compared: {n_prof} (well x method), fitted time constants: {n_fit}; tau / A / r2 largest relative difference {worst_fit:.2e} (tolerance {FIT_TOL:g})")
+print("  RESULT:", "IDENTICAL (bursts exact, summaries and profiles within 1e-9, fits within 1e-6)" if not bad else f"{len(bad)} DIFFERENCES: " + "; ".join(bad[:5]))

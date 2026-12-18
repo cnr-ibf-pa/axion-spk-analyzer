@@ -9,7 +9,7 @@ const src = ["spk_reader.js", "analysis.js"].map(f => fs.readFileSync(path.join(
 const lib = new Function(src + "\nreturn { parseSpk, electrodeStats, autocorrelogram, isiHistogram };")();
 const b0 = fs.readFileSync(spk), F = lib.parseSpk(b0.buffer.slice(b0.byteOffset, b0.byteOffset + b0.byteLength));
 const dur = F.header.Duration || F.times[F.n - 1], a = t0s ? +t0s : 0, T = (t1s ? +t1s : dur) - a;
-const prm = { activePerMin: 5, fanoBin: 1, shortIsi: 0.0015, minIsi: 20 };
+const prm = { activePerMin: 5, fanoBin: 1, shortIsi: 0.0015, minIsi: 20, burstIsi: 0.1, burstMinSpikes: 5 };   // page defaults (bursts: 100 ms, 5 spikes)
 const per = new Map();
 for (let i = 0; i < F.n; i++) { const c = F.ch[i]; if (c < 0) continue; const t = F.times[i]; if (t < a || t > a + T) continue; if (!per.has(c)) per.set(c, []); per.get(c).push(t); }
 const res = {};

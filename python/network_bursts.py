@@ -21,6 +21,15 @@ Then, for every method, network bursts whose intervals overlap are merged.
 
 Per network burst [start, end]: spikes and electrodes of E with start <= t <= end.
 
+Average network-burst shape (after Zanini et al. 2026), per method: the pooled train is counted in K = floor(T / bin)
+bins (spike time histogram, STH, bin 10 ms) and smoothed by a centred moving average over w bins (5; fewer at the edges).
+Each network burst is aligned on the first bin of its largest smoothed count between its start and end bins; the
+profiles (+- half = 3 x the median network-burst duration, between 0.5 and 10 s) are averaged bin by bin, leaving out
+bins outside the period. base = median of the smoothed STH (activity between bursts); norm = (rate - base) / (peak - base).
+rise / decay: time between the 10 % and 90 % crossings of norm before / after the peak (linear interpolation), and
+the time constant of y = A exp(+-(t - t0) / tau) fitted by least squares to the points between those crossings
+(no offset; tau from a 61-point log grid in [span/100, span*100] refined by 60 golden-section steps in log tau).
+
     python network_bursts.py recording.spk [--csv bursts.csv] [--summary summary.csv] [--isin-thr 25] ...
 """
 from __future__ import annotations
@@ -34,7 +43,7 @@ from firing_stats import DEFAULTS as FS_DEFAULTS, firing_stats
 
 DEFAULTS = dict(min_el=3, isin_n=10, isin_thr=0.025, isin_min_spikes=10,
                 burst_isi=0.1, burst_min_spikes=5, onset_gap=0.1, group_pct=20.0,
-                rec_bin=0.05, rec_pct=25.0)
+                rec_bin=0.05, rec_pct=25.0, profile_bin=0.01, profile_smooth=5)
 METHODS = ("isin", "group", "recruit")
 
 
@@ -187,6 +196,127 @@ def isin_valley(s, N, per_decade=10, lo=1e-4, hi=100.0):
     return (lo * 10 ** ((bv + 1) / per_decade) if bv >= 0 else math.nan), h
 
 
+def sth(s, a, T, bin):
+    """Spikes of the pooled train per bin [a + k bin, a + (k+1) bin), K = floor(T / bin) whole bins."""
+    K = max(0, math.floor(T / bin + 1e-9))
+    k = np.floor((np.asarray(s, float) - a) / bin).astype(np.int64)
+    return np.bincount(k[(k >= 0) & (k < K)], minlength=K).astype(np.float64)
+
+
+def smooth(h, w):
+    """Centred moving average over w bins (w odd), over the bins available at the edges."""
+    K, r = len(h), (max(1, w) - 1) // 2
+    c = np.concatenate([[0.0], np.cumsum(h)])          # h are counts: the partial sums are exact
+    lo, hi = np.maximum(0, np.arange(K) - r), np.minimum(K - 1, np.arange(K) + r)
+    return (c[hi + 1] - c[lo]) / (hi - lo + 1)
+
+
+def fit_exp(t, y, direction):
+    """Least squares y = A exp(direction (t - t0) / tau), t0 = t[0], no offset. For each tau, A is exact
+    (sum u y / sum u^2); tau: best of 61 log-spaced values in [span/100, span*100], then 60 golden-section steps in
+    log tau around it. NaN when fewer than 3 points, the best grid value is at an end of the range, or A <= 0."""
+    n = len(t)
+    none = dict(tau=math.nan, A=math.nan, r2=math.nan)
+    if n < 3:
+        return none
+    t, y = [float(v) for v in t], [float(v) for v in y]
+    t0, span = t[0], t[-1] - t[0]
+    if not span > 0:
+        return none
+    def fit(tau):
+        u = [math.exp(direction * (x - t0) / tau) for x in t]
+        suu = suy = 0.0
+        for ui, yi in zip(u, y):
+            suu += ui * ui; suy += ui * yi
+        A = suy / suu
+        sse = 0.0
+        for ui, yi in zip(u, y):
+            sse += (yi - A * ui) ** 2
+        return sse, A
+    lo, hi, G = math.log(span / 100), math.log(span * 100), 60
+    best, bi = math.inf, 0
+    for g in range(G + 1):
+        e = fit(math.exp(lo + (hi - lo) * g / G))[0]
+        if e < best:
+            best, bi = e, g
+    if bi in (0, G):
+        return none
+    x0, x1, q = lo + (hi - lo) * (bi - 1) / G, lo + (hi - lo) * (bi + 1) / G, (math.sqrt(5) - 1) / 2
+    for _ in range(60):
+        xa, xb = x1 - q * (x1 - x0), x0 + q * (x1 - x0)
+        if fit(math.exp(xa))[0] <= fit(math.exp(xb))[0]:
+            x1 = xb
+        else:
+            x0 = xa
+    tau = math.exp((x0 + x1) / 2)
+    sse, A = fit(tau)
+    if not A > 0:
+        return none
+    my = sum(y) / n
+    sst = sum((v - my) ** 2 for v in y)
+    return dict(tau=tau, A=A, r2=1 - sse / sst if sst > 0 else math.nan)
+
+
+def profile_half(rows):
+    """Half window around the peak (s): 3 x the median network-burst duration, between 0.5 and 10 s."""
+    d = [r["duration"] for r in rows]
+    return min(10.0, max(0.5, 3 * (float(np.median(d)) if d else 0.0)))
+
+
+def profile(s, a, T, rows, bin=0.01, w=5, half=None):
+    """Average network-burst profile of the bursts rows ([{start, end}]) of the pooled train s (see the module doc)."""
+    half = profile_half(rows) if half is None else half
+    h = smooth(sth(s, a, T, bin), w)
+    K, k0 = len(h), math.floor(half / bin + 0.5)
+    L = 2 * k0 + 1
+    tot, cnt, n = np.zeros(L), np.zeros(L, np.int64), 0
+    for b in rows:
+        lo, hi = max(0, math.floor((b["start"] - a) / bin)), min(K - 1, math.floor((b["end"] - a) / bin))
+        if hi < lo:
+            continue
+        pk = lo + int(np.argmax(h[lo:hi + 1]))          # first bin of the largest smoothed count
+        n += 1
+        k = pk - k0 + np.arange(L)
+        ok = (k >= 0) & (k < K)
+        tot[ok] += h[k[ok]]
+        cnt[ok] += 1
+    lag = (np.arange(L) - k0) * bin
+    with np.errstate(invalid="ignore", divide="ignore"):
+        rate = np.where(cnt > 0, tot / np.maximum(cnt, 1) / bin, math.nan)
+    r_ = np.where(np.isfinite(rate), rate, -math.inf)
+    jp = int(np.argmax(r_)) if L else k0
+    mx = float(r_[jp]) if L and r_[jp] > 0 else 0.0
+    if mx == 0.0:
+        jp = k0
+    base = float(np.median(h)) / bin if K else math.nan
+    norm = (rate - base) / (mx - base) if mx > base else np.full(L, math.nan)
+    out = dict(n=n, half=half, lag=lag, rate=rate, norm=norm, base=base, peak_rate=mx if n else math.nan,
+               rise1090=math.nan, decay9010=math.nan, rise=None, decay=None, rise_idx=None, decay_idx=None)
+    if not n or not mx > base:
+        return out
+    def cross(j, step, lev):
+        k = j
+        while 0 <= k + step < L:
+            u = norm[k + step]
+            if not u >= lev:
+                v = norm[k]
+                return lag[k] + (lag[k + step] - lag[k]) * (v - lev) / (v - u) if np.isfinite(u) else math.nan
+            k += step
+        return math.nan
+    r10, r90, d90, d10 = cross(jp, -1, .1), cross(jp, -1, .9), cross(jp, 1, .9), cross(jp, 1, .1)
+    out["rise1090"], out["decay9010"] = r90 - r10, d10 - d90
+    def seg(x0, x1):
+        ok = (lag >= x0) & (lag <= x1) & np.isfinite(norm)
+        return lag[ok], norm[ok]
+    if np.isfinite(r10) and np.isfinite(r90):
+        t, y = seg(r10, r90)
+        out["rise_idx"], out["rise"] = (r10, r90), dict(fit_exp(t, y, 1), t0=float(t[0]) if len(t) else math.nan)
+    if np.isfinite(d90) and np.isfinite(d10):
+        t, y = seg(d90, d10)
+        out["decay_idx"], out["decay"] = (d90, d10), dict(fit_exp(t, y, -1), t0=float(t[0]) if len(t) else math.nan)
+    return out
+
+
 def well_network_bursts(trains, a, T, **params):
     p = {**DEFAULTS, **params}
     A = len(trains)
@@ -198,7 +328,8 @@ def well_network_bursts(trains, a, T, **params):
     rows = {k: describe(v, s, e) for k, v in nb.items()}
     valley, hist = isin_valley(s, p["isin_n"])
     return dict(active=A, spikes=len(s), bursts=rows, isin_valley=valley, isin_hist=hist, summary={k: summary(rows[k], len(s), T) for k in METHODS},
-                agreement={x: {y: agreement(nb[x], nb[y]) for y in METHODS} for x in METHODS})
+                agreement={x: {y: agreement(nb[x], nb[y]) for y in METHODS} for x in METHODS},
+                profile={k: profile(s, a, T, rows[k], p["profile_bin"], p["profile_smooth"]) for k in METHODS})
 
 
 def network_bursts(sf, t0=0.0, t1=None, active_per_min=FS_DEFAULTS["active_per_min"], **params):
@@ -248,6 +379,11 @@ def _main(argv=None):
         for k in METHODS:
             s = r["summary"][k]
             print(f"  {k:8s} {s['n']:5d} network bursts  {s['per_min']:.2f}/min  median duration {s['dur_median'] * 1000:.0f} ms  {s['pct_spikes']:.1f} % of spikes")
+            pr = r["profile"][k]
+            if pr["n"]:
+                tau = lambda f: f"{f['tau'] * 1000:.1f} ms (r2 {f['r2']:.3f})" if f and np.isfinite(f["tau"]) else "-"
+                print(f"           profile: peak {pr['peak_rate']:.0f}/s, base {pr['base']:.1f}/s, rise 10-90 % {pr['rise1090'] * 1000:.1f} ms, "
+                      f"decay 90-10 % {pr['decay9010'] * 1000:.1f} ms, tau rise {tau(pr['rise'])}, tau decay {tau(pr['decay'])}")
     f = lambda v, k=1: "" if not np.isfinite(v) else f"{v * k:.6f}"
     if a.csv:
         with open(a.csv, "w") as fh:

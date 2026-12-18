@@ -159,7 +159,20 @@ function electrodeStats(t, a, T, prm) {
     out.cv2 = nPair ? c2 / nPair : NaN; out.lv = nPair ? 3 * lv / nPair : NaN;
     let sh = 0; for (const x of tau) if (x < prm.shortIsi) sh++; out.shortPct = 100 * sh / tau.length;
   } else { out.meanIsi = out.medIsi = out.cv = out.cv2 = out.lv = out.shortPct = NaN; }
+  if (prm.burstIsi > 0) Object.assign(out, electrodeBursts(t, T, prm.burstIsi, prm.burstMinSpikes));
   return out;
+}
+// Bursts of one electrode (Chiappalone et al. 2006): maximal runs of >= nMin spikes with every ISI <= isiMax, the same
+// single-electrode bursts as the burst-grouping network-burst method (nbSingle). burstRate: bursts per minute; burstDur: mean
+// duration, first to last spike (s); burstIbi: mean interval between the starts of consecutive bursts (s); burstSpikes: mean
+// spikes per burst; randomPct: % of the electrode's spikes outside every burst ("random spikes").
+function electrodeBursts(t, T, isiMax, nMin) {
+  const N = t.length, b = []; let j = 0;
+  for (let i = 1; i <= N; i++) if (i === N || t[i] - t[i - 1] > isiMax) { if (i - j >= nMin) b.push([j, i - 1]); j = i; }
+  const n = b.length; let inB = 0, dur = 0, ibi = 0;
+  for (const [p, q] of b) { inB += q - p + 1; dur += t[q] - t[p]; }
+  for (let k = 1; k < n; k++) ibi += t[b[k][0]] - t[b[k - 1][0]];
+  return { bursts: n, burstRate: 60 * n / T, burstDur: n ? dur / n : NaN, burstIbi: n > 1 ? ibi / (n - 1) : NaN, burstSpikes: n ? inB / n : NaN, randomPct: N ? 100 * (N - inB) / N : NaN };
 }
 function isiHistogram(t, perDecade, lo, hi) { // fraction of ISIs per log-spaced bin; edges lo·10^(k/perDecade)
   const nb = Math.round(Math.log10(hi / lo) * perDecade), h = new Float64Array(nb); let n = 0, out = 0;
@@ -276,6 +289,64 @@ function nbWell(trains, a, T, p) {
   for (const x of NB_METHODS) { agreement[x] = {}; for (const y of NB_METHODS) agreement[x][y] = nbAgreement(nb[x], nb[y]); }
   return { active: A, spikes: s.length, s, e, bursts, summary, agreement };
 }
+// Average network-burst shape (after Zanini et al. 2026). The pooled train of the well's active electrodes is counted in bins
+// (spike time histogram, STH) and smoothed with a centred moving average; each network burst is aligned on the first bin of
+// its largest smoothed count between its start and end, and the profiles are averaged bin by bin (bins outside the period
+// left out). The level between bursts (median of the smoothed STH) is subtracted and the result divided by the maximum of the
+// average minus that level, so 0 is the activity between bursts and 1 the peak. Rise and decay: times between the 10 % and 90 % crossings on
+// each side of the peak (linear interpolation), and time constants of exponentials fitted between 10 % and 90 %:
+// rise y = A·e^(+t/τ), decay y = A·e^(−t/τ) (nbFitExp). Zanini et al. fit two exponentials to the rise and add an offset; here one
+// exponential without offset, because on the short 10–90 % stretches a free offset makes τ unstable.
+function nbSth(s, a, T, bin) { // spikes of the pooled train per bin [a + k·bin, a + (k+1)·bin), K = floor(T / bin) whole bins
+  const K = Math.max(0, Math.floor(T / bin + 1e-9)), h = new Float64Array(K);
+  for (const v of s) { const k = Math.floor((v - a) / bin); if (k >= 0 && k < K) h[k]++; }
+  return h;
+}
+function nbSmooth(h, w) { // centred moving average over w bins (w odd), over the bins available at the edges
+  const K = h.length, r = (Math.max(1, w) - 1) >> 1, o = new Float64Array(K);
+  for (let k = 0; k < K; k++) { let s = 0, n = 0; for (let j = Math.max(0, k - r); j <= Math.min(K - 1, k + r); j++) { s += h[j]; n++; } o[k] = s / n; }
+  return o;
+}
+function nbFitExp(t, y, dir) { // least-squares y = A·e^(dir·(t − t0)/τ) (no offset: the profile is normalised, ≈ 0 between bursts); A exact for each τ, τ by a log grid then golden section
+  const n = t.length, none = { tau: NaN, A: NaN, r2: NaN }; if (n < 3) return none;
+  const t0 = t[0], span = t[n - 1] - t0; if (!(span > 0)) return none;
+  const fit = tau => { let suu = 0, suy = 0; const u = new Float64Array(n);
+    for (let i = 0; i < n; i++) { u[i] = Math.exp(dir * (t[i] - t0) / tau); suu += u[i] * u[i]; suy += u[i] * y[i]; }
+    const A = suy / suu; let sse = 0; for (let i = 0; i < n; i++) sse += (y[i] - A * u[i]) ** 2; return { sse, A }; };
+  const lo = Math.log(span / 100), hi = Math.log(span * 100), G = 60; let bi = 0, best = Infinity;
+  for (let g = 0; g <= G; g++) { const s = fit(Math.exp(lo + (hi - lo) * g / G)).sse; if (s < best) { best = s; bi = g; } }
+  if (bi === 0 || bi === G) return none;   // best at an end of the range: not an exponential
+  let x0 = lo + (hi - lo) * (bi - 1) / G, x1 = lo + (hi - lo) * (bi + 1) / G; const q = (Math.sqrt(5) - 1) / 2;
+  for (let it = 0; it < 60; it++) { const xa = x1 - q * (x1 - x0), xb = x0 + q * (x1 - x0); if (fit(Math.exp(xa)).sse <= fit(Math.exp(xb)).sse) x1 = xb; else x0 = xa; }
+  const tau = Math.exp((x0 + x1) / 2), f = fit(tau); if (!(f.A > 0)) return none;
+  let my = 0; for (const v of y) my += v; my /= n; let sst = 0; for (const v of y) sst += (v - my) ** 2;
+  return { tau, A: f.A, r2: sst > 0 ? 1 - f.sse / sst : NaN };
+}
+function nbProfileHalf(nb) { // window ± around the peak: 3 × the median network-burst duration, between 0.5 and 10 s
+  const d = Float64Array.from(nb, b => b.duration).sort(); return Math.min(10, Math.max(0.5, 3 * (d.length ? quantileSorted(d, .5) : 0)));
+}
+function nbProfile(s, a, T, nb, p) { // s: pooled spike times; nb: [{ start, end }]; p: { bin (s), smooth (bins), half (s, window ± around the peak) }
+  const h = nbSmooth(nbSth(s, a, T, p.bin), p.smooth), K = h.length, k0 = Math.round(p.half / p.bin), L = 2 * k0 + 1;
+  const sum = new Float64Array(L), cnt = new Int32Array(L); let n = 0;
+  for (const b of nb) {
+    const lo = Math.max(0, Math.floor((b.start - a) / p.bin)), hi = Math.min(K - 1, Math.floor((b.end - a) / p.bin)); if (hi < lo) continue;
+    let pk = lo; for (let k = lo + 1; k <= hi; k++) if (h[k] > h[pk]) pk = k;
+    n++; for (let j = 0; j < L; j++) { const k = pk - k0 + j; if (k >= 0 && k < K) { sum[j] += h[k]; cnt[j]++; } }
+  }
+  const lag = Float64Array.from({ length: L }, (_, j) => (j - k0) * p.bin), rate = Float64Array.from(sum, (v, j) => cnt[j] ? v / cnt[j] / p.bin : NaN);
+  let mx = 0, jp = k0; for (let j = 0; j < L; j++) if (rate[j] > mx) { mx = rate[j]; jp = j; }
+  const base = K ? quantileSorted(Float64Array.from(h).sort(), .5) / p.bin : NaN;   // level between bursts: median of the smoothed STH (spikes/s)
+  const norm = Float64Array.from(rate, v => mx > base ? (v - base) / (mx - base) : NaN);
+  const out = { n, lag, rate, norm, base, peakRate: n ? mx : NaN, rise1090: NaN, decay9010: NaN, rise: null, decay: null, riseIdx: null, decayIdx: null };
+  if (!n || !(mx > base)) return out;
+  const cross = (j, step, lev) => { for (let k = j; k + step >= 0 && k + step < L; k += step) { const u = norm[k + step]; if (!(u >= lev)) { const v = norm[k]; return Number.isFinite(u) ? lag[k] + (lag[k + step] - lag[k]) * (v - lev) / (v - u) : NaN; } } return NaN; };
+  const r10 = cross(jp, -1, .1), r90 = cross(jp, -1, .9), d90 = cross(jp, 1, .9), d10 = cross(jp, 1, .1);
+  out.rise1090 = r90 - r10; out.decay9010 = d10 - d90;
+  const seg = (x0, x1) => { const t = [], y = []; for (let j = 0; j < L; j++) if (lag[j] >= x0 && lag[j] <= x1 && Number.isFinite(norm[j])) { t.push(lag[j]); y.push(norm[j]); } return { t: Float64Array.from(t), y: Float64Array.from(y) }; };
+  if (Number.isFinite(r10) && Number.isFinite(r90)) { const g = seg(r10, r90); out.riseIdx = [r10, r90]; out.rise = { ...nbFitExp(g.t, g.y, 1), t0: g.t.length ? g.t[0] : NaN }; }
+  if (Number.isFinite(d90) && Number.isFinite(d10)) { const g = seg(d90, d10); out.decayIdx = [d90, d10]; out.decay = { ...nbFitExp(g.t, g.y, -1), t0: g.t.length ? g.t[0] : NaN }; }
+  return out;
+}
 /* NB-END */
 
 /* ---------------------------------------------------------------------
@@ -328,10 +399,22 @@ function crAll(tr, dt, a, T, ex) { // STTC of every pair (i < j) of the trains t
   for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) out[k++] = crSttc(crProp(tr[i], tr[j], dt), crProp(tr[j], tr[i], dt), ti[i], ti[j]);
   return out;
 }
+// Cross-correlation (Chiappalone et al. 2006; Zanini et al. 2026): spikes of y at lag d = y − x from each spike of x, counted in
+// bins [−W + k·b, −W + (k+1)·b) for d in [−W, W), divided by √(N_x·N_y). C_peak is the largest bin, at the lag of that bin's
+// centre (the first of equal bins). Swapping x and y mirrors the correlogram only approximately: spike times are whole samples, so
+// lags that fall exactly on a bin edge go to the bin starting there in both orders. The page always uses x = the lower electrode index.
+function crCcPeak(x, y, W, b) {
+  const K = Math.round(W / b), c = new Float64Array(2 * K), nrm = Math.sqrt(x.length * y.length); if (!nrm || !K) return { peak: NaN, lag: NaN };
+  let j0 = 0;
+  for (const v of x) { while (j0 < y.length && y[j0] < v - W) j0++; for (let j = j0; j < y.length && y[j] < v + W; j++) { const k = Math.floor((y[j] - v + W) / b); if (k >= 0 && k < 2 * K) c[k]++; } }
+  let km = 0; for (let k = 1; k < 2 * K; k++) if (c[k] > c[km]) km = k;
+  return { peak: c[km] / nrm, lag: (km - K + .5) * b };
+}
 function* crWellSteps(trains, pos, a, T, p, ex) { // crWell one surrogate at a time: yields the fraction done, returns the result
   // trains: [{ c, t }] active electrodes of the well; pos: [row, col] of each on the well's grid (electrode spacings)
-  // p: { dt, jitter, nSur, seed } (s, s, count); ex: network bursts left out, or []
+  // p: { dt, jitter, nSur, seed, ccW, ccB } (s, s, count, -, s, s); ex: network bursts left out, or []
   const tr = trains.map(x => crOutside(x.t, ex)), obs = crAll(tr, p.dt, a, T, ex), n = tr.length;
+  const cc = []; for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) cc.push(p.ccW > 0 ? crCcPeak(tr[i], tr[j], p.ccW, p.ccB) : { peak: NaN, lag: NaN });
   const mx = new Float64Array(obs.length).fill(-Infinity), rnd = crRng(p.seed);
   for (let s = 0; s < p.nSur; s++) {
     yield s / p.nSur;
@@ -342,7 +425,7 @@ function* crWellSteps(trains, pos, a, T, p, ex) { // crWell one surrogate at a t
   for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++, k++) {
     const v = obs[k], m = p.nSur && mx[k] > -Infinity ? mx[k] : NaN;
     pairs.push({ i, j, a: trains[i].c, b: trains[j].c, dist: Math.hypot(pos[i][0] - pos[j][0], pos[i][1] - pos[j][1]), sttc: v, nullMax: m,
-      sig: Number.isFinite(v) && Number.isFinite(m) && v > m });
+      sig: Number.isFinite(v) && Number.isFinite(m) && v > m, cpeak: cc[k].peak, cpeakLag: cc[k].lag });
   }
   return { n, electrodes: trains.map(x => x.c), spikes: tr.map(t => t.length), pairs, summary: crSummary(pairs) };
 }
@@ -350,9 +433,10 @@ function crWell(trains, pos, a, T, p, ex) { const g = crWellSteps(trains, pos, a
 function crSummary(pairs) { // over the pairs with a defined STTC; near: neighbours (distance <= 1.5 spacings, diagonals included)
   const v = pairs.filter(q => Number.isFinite(q.sttc)), s = Float64Array.from(v, q => q.sttc).sort();
   const near = Float64Array.from(v.filter(q => q.dist <= 1.5), q => q.sttc).sort(), far = Float64Array.from(v.filter(q => q.dist >= 4), q => q.sttc).sort();
-  const tested = v.filter(q => Number.isFinite(q.nullMax));
+  const tested = v.filter(q => Number.isFinite(q.nullMax)), cp = Float64Array.from(pairs.filter(q => Number.isFinite(q.cpeak)), q => q.cpeak).sort();
   return { pairs: v.length, median: quantileSorted(s, .5), mean: v.length ? s.reduce((x, y) => x + y, 0) / v.length : NaN,
-    pctSig: tested.length ? 100 * tested.filter(q => q.sig).length / tested.length : NaN, near: quantileSorted(near, .5), far: quantileSorted(far, .5) };
+    pctSig: tested.length ? 100 * tested.filter(q => q.sig).length / tested.length : NaN, near: quantileSorted(near, .5), far: quantileSorted(far, .5),
+    cpeakMean: cp.length ? cp.reduce((x, y) => x + y, 0) / cp.length : NaN, cpeakMedian: quantileSorted(cp, .5) };
 }
 function crByDistance(pairs) { // median STTC per distance rounded to the nearest spacing: [{ d, n, median }]
   const g = new Map(); for (const q of pairs) if (Number.isFinite(q.sttc)) { const d = Math.round(q.dist); if (!g.has(d)) g.set(d, []); g.get(d).push(q.sttc); }
@@ -385,6 +469,6 @@ function firingCompare(R, el, T, well) { // firing of one well, or of all record
 
 function corrCompare(res, well) { // correlation of one well, or of all wells ("*": pairs of every well pooled) from crWell results
   const rs = well === "*" ? [...res.values()] : res.has(well) ? [res.get(well)] : [];
-  if (!rs.length) return { pairs: 0, median: NaN, mean: NaN, pctSig: NaN, near: NaN, far: NaN, active: NaN };
+  if (!rs.length) return { pairs: 0, median: NaN, mean: NaN, pctSig: NaN, near: NaN, far: NaN, cpeakMean: NaN, cpeakMedian: NaN, active: NaN };
   return { ...crSummary(rs.flatMap(r => r.pairs)), active: rs.reduce((s, r) => s + r.n, 0) };
 }

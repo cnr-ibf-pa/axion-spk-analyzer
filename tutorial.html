@@ -39,6 +39,7 @@
     <li><a href="#nb">Network bursts</a></li>
     <li><a href="#corr">Correlation between electrodes</a></li>
     <li><a href="#cmp">Multi-recording analysis</a></li>
+    <li><a href="#figs">Figures</a></li>
     <li><a href="#verify">Verification and Python versions</a></li>
     <li><a href="#index">Index of functions</a></li>
     <li><a href="#jsfn">Built-in JavaScript functions</a></li>
@@ -50,8 +51,8 @@
 <!-- ================================================================ -->
 <section id="intro">
 <h2>1 · How the page works</h2>
-<p>The MEA pipeline (<code>mea_pipeline.html</code>) analyses Axion BioSystems spike files (<code>.spk</code>, written by AxIS / AxIS Navigator). The file is read in the browser and is never uploaded. Each recording opens in its own tab, named after the file; the <b>Multi-recording analysis</b> tab compares the open recordings. The tab bar is split in two: two thirds of the width for <b>Recordings</b>, on the left in blue (the menu beside the caption lists every open recording: choose one to go to its tab), and one third for <b>Comparison</b>, on the right in magenta.</p>
-<p>The work is split into four scripts, loaded in this order:</p>
+<p>The MEA pipeline (<code>mea_pipeline.html</code>) analyses Axion BioSystems spike files (<code>.spk</code>, written by AxIS / AxIS Navigator). The file is read in the browser and is never uploaded. Each recording opens in its own tab, named after the file; opening a file that is already open (or an identical copy of it) just shows its tab; the <b>Multi-recording analysis</b> tab compares the open recordings. The tab bar is split in two: two thirds of the width for <b>Recordings</b>, on the left in blue (the menu beside the caption lists every open recording: choose one to go to its tab), and one third for <b>Comparison</b>, on the right in magenta.</p>
+<p>The work is split into five scripts, loaded in this order:</p>
 <table class="tt">
   <thead><tr><th>File</th><th>What it does</th></tr></thead>
   <tbody>
@@ -59,6 +60,7 @@
     <tr><td><code>js/analysis.js</code></td><td>Every computation: per-electrode summaries, replay counts, waveform statistics, firing statistics, network bursts, correlation between electrodes and the comparison between recordings. These functions never read the page or draw: everything they need is passed in, and they return numbers.</td></tr>
     <tr><td><code>js/info.js</code></td><td>The definitions shown by the <span class="ib-demo">i</span> buttons. The same texts are shown in this tutorial.</td></tr>
     <tr><td><code>js/mea_pipeline.js</code></td><td>The page: reads the controls, calls the analysis functions, draws the charts and tables, handles tabs, panels and exports.</td></tr>
+    <tr><td><code>js/figures.js</code></td><td>The Figures tab: the <b>＋ Figure</b> menus, drawing a chart again for a figure, composing the image with its legend and results, and the PNG and ZIP downloads.</td></tr>
   </tbody>
 </table>
 <p>The flow is always the same:</p>
@@ -68,7 +70,7 @@
   <li>Each panel takes what it needs from <code>R</code>, applies its own settings, calls its analysis functions and draws the result.</li>
 </ol>
 <p><b>Conventions in the code.</b> Times are in seconds, voltages in µV. A spike is identified by its index <code>i</code> in the file (spikes are in time order). An electrode is identified by its index <code>c</code> in the file's channel list; its label is <code>well_columnrow</code>, e.g. <code>B2_15</code> = well B2, electrode column 1, row 5. Nothing is smoothed, filtered or interpolated unless a definition says so.</p>
-<p><b>How to read this tutorial.</b> For each panel: what it shows and how to use it, then its definitions (the same boxes as the <span class="ib-demo">i</span> buttons), then the code. Each code box shows the exact source the page runs, read live from the scripts; the text before it explains it step by step. The built-in JavaScript functions in the code (<code>Math.floor</code>, <code>new Set</code>, <code>.sort</code>…) are underlined with dots: hover or tap one for a short explanation; they are all listed in section 13.</p>
+<p><b>How to read this tutorial.</b> For each panel: what it shows and how to use it, then its definitions (the same boxes as the <span class="ib-demo">i</span> buttons), then the code. Each code box shows the exact source the page runs, read live from the scripts; the text before it explains it step by step. The built-in JavaScript functions in the code (<code>Math.floor</code>, <code>new Set</code>, <code>.sort</code>…) are underlined with dots: hover or tap one for a short explanation; they are all listed in section 14.</p>
 </section>
 
 <!-- ================================================================ -->
@@ -219,16 +221,18 @@
 <h2>7 · Firing statistics</h2>
 <h3>Using it</h3>
 <ul>
-  <li><b>Period</b>: the whole recording, or the raster's time window. Every number in this panel, the network bursts and the firing-based plate-map colours are computed over this period.</li>
+  <li><b>Analysis period</b>: the whole recording, the first or last <i>m</i> minutes, a period typed as <b>from – to</b> (seconds or m:ss), or the raster's time window. Every number in this panel, the network bursts, the correlation and the firing-based plate-map colours are computed over this period. Each recording keeps its own rule; <b>Apply to all open recordings</b> copies it to every tab and recomputes them, so recordings are compared on periods of the same length (for example the last 5 minutes of each, when a drug has acted longest). A note says when a recording is too short for the rule.</li>
+  <li><b>Bursts</b> of each electrode (Chiappalone et al., 2006): bursts per minute, mean burst duration, mean interval between bursts and the percentage of random spikes (outside bursts), in the electrode and well tables, the selected electrode's numbers and the CSV files. They use the single-electrode bursts of Network bursts › Burst grouping, with its settings (interval ≤ 100 ms, ≥ 5 spikes); changing those settings recomputes this panel too.</li>
   <li>The settings row: <b>Active ≥</b> (spikes/min), <b>Rate bin Δ</b>, <b>Short-ISI limit</b>, <b>Min. intervals</b>, and the <b>Autocorrelogram</b> range and bin. Each has an <span class="ib-demo">i</span> button.</li>
   <li><b>Selected electrode</b>: its numbers, rate over time, interval distribution and autocorrelogram.</li>
   <li><b>Electrodes</b>: one row per electrode (click a header to sort; click a row to select the electrode). <b>Wells</b>: one row per well, grouped by treatment, as the median or mean ± SD over active electrodes.</li>
   <li><b>Export electrodes (CSV)</b> and <b>Export wells (CSV)</b> save the two tables.</li>
 </ul>
 <h3>Definitions</h3>
-<div class="defs" data-info="rate active ratebin fano isi minisi cv cv2 lv short ratebins isihist acg dead wellrate"></div>
+<div class="defs" data-info="rate active period ratebin fano isi minisi cv cv2 lv short ratebins isihist acg dead bursts wellrate"></div>
 <h3>The code</h3>
-<p><b>Input.</b> The page function <code>periodTimes(c)</code> returns the spike times of electrode <i>c</i> inside the period [<i>a</i>, <i>a</i> + <i>T</i>] (both ends included). The page then calls <code>electrodeStats(t, a, T, prm)</code> for every recorded electrode, with the settings in <code>prm</code> (<code>activePerMin</code>, <code>fanoBin</code>, <code>minIsi</code>, <code>shortIsi</code>).</p>
+<p><b>Period.</b> The page function <code>periodOf(rule, duration, window)</code> turns the rule into [<i>a</i>, <i>a</i> + <i>T</i>]: whole recording [0, duration]; first <i>m</i> minutes [0, min(60<i>m</i>, duration)]; last <i>m</i> minutes [max(0, duration − 60<i>m</i>), duration]; from – to [from, min(to, duration)], or the whole recording if the period starts after the end; raster window [<i>t</i><sub>0</sub>, <i>t</i><sub>1</sub>].</p>
+<p><b>Input.</b> The page function <code>periodTimes(c)</code> returns the spike times of electrode <i>c</i> inside the period [<i>a</i>, <i>a</i> + <i>T</i>] (both ends included). The page then calls <code>electrodeStats(t, a, T, prm)</code> for every recorded electrode, with the settings in <code>prm</code> (<code>activePerMin</code>, <code>fanoBin</code>, <code>minIsi</code>, <code>shortIsi</code>, and <code>burstIsi</code>, <code>burstMinSpikes</code> for the bursts).</p>
 <p><code>electrodeStats</code>, step by step:</p>
 <ol>
   <li><b>Rate and active flag</b>: <code>N / T</code>; active when 60 × rate ≥ the threshold.</li>
@@ -237,8 +241,11 @@
   <li><b>Mean, median, CV</b>: the median uses <code>quantileSorted</code> (interpolating between the two middle values, as numpy); the CV is the sample SD (<i>n</i> − 1) over the mean.</li>
   <li><b>CV2 and LV</b>: one loop over neighbouring pairs of intervals (pairs whose sum is 0 are skipped).</li>
   <li><b>Short intervals</b>: the percentage below the short-ISI limit.</li>
+  <li><b>Bursts</b>: <code>electrodeBursts</code>, below.</li>
 </ol>
 <pre class="code" data-fn="electrodeStats"></pre>
+<p><code>electrodeBursts</code> scans the train once, closing a run whenever an interval is longer than ISI<sub>max</sub> (the same rule as <code>nbSingle</code> of Network bursts), and keeps the runs of at least <i>n</i><sub>b</sub> spikes as index pairs [first, last]. From them: the count, the rate per minute (60 <i>n</i> / <i>T</i>), the mean duration (last − first spike time), the mean interval between the starts of consecutive bursts, the mean spikes per burst and the percentage of spikes outside every burst.</p>
+<pre class="code" data-fn="electrodeBursts"></pre>
 <p><code>binCounts</code> places each spike in bin <code>⌊(t − a)/Δ⌋</code> and ignores the incomplete last bin. The <code>1e-9</code> keeps a period that is an exact multiple of Δ from losing its last bin to rounding.</p>
 <pre class="code" data-fn="binCounts"></pre>
 <pre class="code" data-fn="sampleSD"></pre>
@@ -258,10 +265,11 @@
   <li><b>Well</b>: the well shown in the timeline; every recorded well is analysed.</li>
   <li>Three methods run side by side, each with its own settings: <b>1 · ISI<sub>N</sub></b> (with <b>Valley</b> to set its threshold from the histogram), <b>2 · Burst grouping</b>, <b>3 · Recruitment</b>. <b>All methods</b> holds the minimum number of electrodes <i>m</i>.</li>
   <li>The timeline shows the electrodes firing per recruitment bin, the spikes of the well's active electrodes, and the network bursts of each method in its own colour. Use <b>View</b>, ◀ ▶ and <b>Whole period</b> to move; click a network burst to zoom on it.</li>
-  <li>Below: the ISI<sub>N</sub> histogram, the agreement between methods, and the statistics per well and method. <b>Export network bursts (CSV)</b> saves every network burst; <b>Export summary (CSV)</b> the statistics.</li>
+  <li>Below: the ISI<sub>N</sub> histogram, the agreement between methods, and the statistics per well and method. <b>Export network bursts (CSV)</b> saves every network burst; <b>Export summary (CSV)</b> the statistics, the burst shape included.</li>
+  <li><b>Average network-burst shape</b> (after Zanini et al., 2026): the network bursts of one method (<b>Method</b>; default burst grouping) aligned on their peak and averaged, from 0 (the level between bursts) to 1 (the peak), with the 10 % and 90 % levels and the fitted exponentials. The values beside it: bursts averaged, peak, level between bursts, rise 10 → 90 %, τ rise, decay 90 → 10 %, τ decay (with r²); the table has them for every well and method. <b>Bin</b> (default 10 ms) and <b>Smoothing</b> (default 5 bins) set the spike time histogram. Short events, or events inside larger bursts, may never fall to 10 %: no value is then given, and a smaller bin or another method may help.</li>
 </ul>
 <h3>Definitions</h3>
-<div class="defs" data-info="nbCommon nbIsin nbGroup nbRecruit nbHist nbAgree nbStats"></div>
+<div class="defs" data-info="nbCommon nbIsin nbGroup nbRecruit nbHist nbAgree nbShape nbStats"></div>
 <h3>The code</h3>
 <p><b>Input</b> (page function <code>computeNB</code>): for each recorded well, the spike trains of its <b>active</b> electrodes over the Firing statistics period, as a list <code>[{c, t}]</code> in ascending electrode index. <code>nbWell(trains, a, T, p)</code> then does everything for that well:</p>
 <pre class="code" data-fn="nbWell"></pre>
@@ -292,6 +300,14 @@
 <pre class="code" data-fn="nbDescribe"></pre>
 <pre class="code" data-fn="nbSummary"></pre>
 <pre class="code" data-fn="nbAgreement"></pre>
+<h4>Average network-burst shape</h4>
+<p>In <code>computeNB</code>, for every well and method, <code>nbProfile(s, a, T, bursts, {bin, smooth, half})</code> is called with the pooled train <code>s</code> and <code>half</code> from <code>nbProfileHalf</code> (3 × the median duration, between 0.5 and 10 s). <code>nbSth</code> counts the pooled spikes in whole bins and <code>nbSmooth</code> takes a centred moving average. For each network burst the peak is the first bin with the largest smoothed count between its start and end; the <code>2k₀ + 1</code> bins around it are added to <code>sum</code>, with <code>cnt</code> counting the bursts that reach each bin (bins outside the period are skipped). The average, in spikes/s, is rescaled with the level between bursts (the median of the smoothed histogram, <code>base</code>) and its maximum. <code>cross</code> walks left or right from the peak to the first bin below a level and interpolates the crossing time between that bin and the previous one.</p>
+<pre class="code" data-fn="nbSth"></pre>
+<pre class="code" data-fn="nbSmooth"></pre>
+<pre class="code" data-fn="nbProfileHalf"></pre>
+<pre class="code" data-fn="nbProfile"></pre>
+<p><code>nbFitExp</code> fits <i>A</i>·e<sup>±(<i>t</i> − <i>t</i><sub>0</sub>)/τ</sup> by least squares. For a given τ the best <i>A</i> is exact (<code>Σuy / Σu²</code>), so only τ is searched: 61 values on a log scale from 1/100 to 100 times the fitted stretch, then 60 golden-section steps around the best one. If the best value is at an end of the range, the points do not follow an exponential and no τ is given. r² compares the residuals with the spread of the points.</p>
+<pre class="code" data-fn="nbFitExp"></pre>
 </section>
 
 <!-- ================================================================ -->
@@ -303,12 +319,13 @@
   <li><b>STTC window ±Δt</b>: how close in time two spikes must be to count as "together" (default 10 ms).</li>
   <li><b>Spikes</b>: all spikes, or only those outside the network bursts of one method of the Network bursts panel (with that panel's parameters).</li>
   <li><b>Jitter</b> and <b>Surrogates</b>: the significance test. Each spike is moved at random by up to ± the jitter (default 50 ms), 19 times; a pair is correlated when its real STTC beats all 19.</li>
-  <li><b>Matrix colours</b>: the same 0–1 scale for every well (to compare), or up to the largest STTC of the well (to see its structure).</li>
+  <li><b>Cross-correlation ±</b> and <b>bin</b>: the window (default ±150 ms) and bin (default 5 ms) of the cross-correlogram of each pair, whose peak C_peak (Chiappalone et al., 2006; Zanini et al., 2026) is given per pair (hover, CSV) and per well (mean and median in the table).</li>
+  <li><b>Matrix shows</b>: the STTC or C_peak of every pair. <b>Matrix colours</b>: for the STTC, the same 0–1 scale for every well (to compare) or up to the largest value of the well (to see its structure); C_peak always runs up to the largest value of the well.</li>
   <li>The matrix shows the STTC of every pair above the diagonal and the correlated pairs below it; the plot shows STTC against the distance between the electrodes, with the median at each distance. Hover for the values; click a matrix cell to select an electrode, whose pairs are then outlined and ringed. <b>Export pairs (CSV)</b> saves every pair of every well.</li>
   <li>The period and the active electrodes are those of Firing statistics. The computation can take a few seconds; it runs in the background while the panel is open, and the subtitle shows its progress. A collapsed panel computes nothing.</li>
 </ul>
 <h3>Definitions</h3>
-<div class="defs" data-info="sttc crSig crBursts crMatrix crDist crStats"></div>
+<div class="defs" data-info="sttc crSig crBursts crMatrix crDist crStats cpeak"></div>
 <h3>The code</h3>
 <p><b>Input</b> (page function <code>crState</code>): for each recorded well, the spike trains of its active electrodes over the Firing statistics period, their positions (electrode row and column), and, if chosen, the network bursts of one method as a list of <code>[start, end]</code>. <code>crWell</code> does everything for one well; the page runs the same steps through <code>crWellSteps</code>, a generator that pauses after the real STTC and after each surrogate, so that the page can show its progress and stay responsive.</p>
 <pre class="code" data-fn="crWellSteps"></pre>
@@ -334,6 +351,9 @@
 <p><code>crSummary</code> gives the values of the table: number of pairs, median and mean STTC, percentage of correlated pairs among those tested, and the medians of neighbours and of distant pairs. <code>crByDistance</code> groups the pairs by distance rounded to the nearest spacing, for the line of the distance plot.</p>
 <pre class="code" data-fn="crSummary"></pre>
 <pre class="code" data-fn="crByDistance"></pre>
+<h4>Cross-correlation peak</h4>
+<p><code>crWellSteps</code> also calls <code>crCcPeak</code> once for every pair (on the same spikes as the STTC, without surrogates). For each spike of <code>x</code>, the pointer <code>j0</code> moves to the first spike of <code>y</code> not earlier than <i>t</i> − <i>W</i>, and the spikes of <code>y</code> before <i>t</i> + <i>W</i> are counted in the bin of their lag. The largest bin, divided by √(<i>N<sub>x</sub></i> <i>N<sub>y</sub></i>), is C_peak; its lag is the centre of that bin. <code>crSummary</code> adds the mean and median C_peak of the well.</p>
+<pre class="code" data-fn="crCcPeak"></pre>
 </section>
 
 <!-- ================================================================ -->
@@ -343,11 +363,13 @@
 <ul>
   <li><b>Add .spk files…</b> opens more recordings (each in its own tab, with default parameters); tick the recordings to compare.</li>
   <li>If the ticked recordings were analysed with different parameters, a warning lists the differences and offers to <b>re-analyse all with the default parameters</b>.</li>
-  <li><b>Wells</b>: one well, or all wells together. <b>Measures</b> and <b>Radial scale</b> apply to the network-burst spider plot.</li>
+  <li><b>Wells</b>: one well, or all wells together. <b>Methods</b> (ISI<sub>N</sub>, burst grouping, recruitment), <b>Measures</b> and <b>Radial scale</b> apply to the network-burst spider plot and its table: untick a method to hide its axes and columns.</li>
   <li>Three spider plots: <b>Network bursts per method</b> (count, rate and median duration for each method), <b>Firing per recording</b> (network firing rate, mean electrode rate, active electrodes) and <b>Correlation per recording</b> (median STTC, correlated pairs, neighbours' STTC). Their values are in the tables below. The correlation of each recording is computed in the background when it is first needed; its row shows "…" until it is ready.</li>
+  <li><b>Zoom</b>: the three spider plots and the baseline plot can be enlarged: pinch on a trackpad, or hold Ctrl (⌘ on a Mac) and scroll, to zoom at the pointer; or use <b>＋</b> and <b>－</b> at the top right of the plot. When zoomed, drag to move; double-click or <b>Reset</b> shows the whole plot again. Hovering still gives the values.</li>
+  <li><b>Change from a baseline recording, well by well</b>: choose the <b>Baseline</b> (for example the recording before any drug) and the network-burst method. Each measure of each well (active electrodes, mean and well firing rate, bursts per electrode, burst duration, random spikes, network-burst rate, duration and share of spikes, rise and decay of the average network burst, median STTC, correlated pairs, mean C_peak) is divided by the same measure of the same well in the baseline. The plot shows one dot per well and recording on a log scale (1 = no change); the table gives the values with the ratio under them; <b>Export (CSV)</b> saves them. The subtitle warns when the analysis periods differ in length. <b>Wells</b> above limits it to one well.</li>
 </ul>
 <h3>Definitions</h3>
-<div class="defs" data-info="cmp cmpFiring cmpCorr"></div>
+<div class="defs" data-info="cmp cmpFiring cmpCorr cmpBase"></div>
 <h3>The code</h3>
 <p><code>nbCompare(res, T, well)</code> takes one recording's network-burst results (one entry per well) and returns, per method, the count, the rate per minute and the median duration in ms. For all wells (<code>"*"</code>) counts are summed and durations pooled before the median.</p>
 <pre class="code" data-fn="nbCompare"></pre>
@@ -355,11 +377,29 @@
 <pre class="code" data-fn="firingCompare"></pre>
 <p><code>corrCompare(res, well)</code> takes one recording's correlation results (one entry per well) and summarises the pairs of one well, or of all wells pooled, with <code>crSummary</code>; <code>active</code> is the number of active electrodes.</p>
 <pre class="code" data-fn="corrCompare"></pre>
+<p><b>Change from a baseline</b> (page functions <code>cmpBaseRows</code> and <code>drawCmpBase</code> in <code>js/mea_pipeline.js</code>): for each well recorded in the baseline, and each selected recording that has it, the values are read from that tab's results (the well summaries of Firing statistics, the network bursts and shape of the chosen method, the correlation summary) and divided by the baseline's. Firing and burst measures are the means over the well's active electrodes (<code>mean</code> of the well summary). A ratio is not given when the baseline value is 0 or undefined; dots beyond ×32 or ÷32 are drawn as triangles at the edge.</p>
+</section>
+
+<!-- ================================================================ -->
+<section id="figs">
+<h2>11 · Figures</h2>
+<p><b>Switched off for now.</b> The Figures tab and the <b>＋ Figure</b> buttons are not shown in this version of the page. The code is kept in <code>js/figures.js</code>: setting <code>FIGURES_ON = true</code> in <code>js/mea_pipeline.js</code> and restoring the <code>&lt;script src="js/figures.js"&gt;</code> tag in <code>mea_pipeline.html</code> brings them back as described below.</p>
+<h3>Using it</h3>
+<ul>
+  <li>Every panel's title bar, and the Multi-recording analysis, has a <b>＋ Figure</b> menu listing its charts (for example the plate map, the raster, the ISI histogram, the STTC matrix or a spider plot). Choosing one adds it to the <b>Figures</b> tab, at the right of the tab bar; the tab shows how many figures it holds. A folded panel is opened first.</li>
+  <li>The chart is drawn again for the figure on a white background at 3× screen resolution, whatever the page theme, so the image is sharp in print and slides. Its title, the recording (or the recordings compared) and the date are written above it, its legend under it, then the results shown in the panel at that moment: the panel's summary line (well, parameters, counts) and, where there is one, its table of values.</li>
+  <li><b>Raster of all open recordings</b>, the bar at the top of the tab, makes one figure with a spike raster of every open recording, stacked in tab order on a shared time axis. It shows the same time window of each recording: <b>From</b> and <b>to</b> set its start and end, in seconds (30) or m:ss (0:30), counted from the start of each recording (0 to 1:00 by default; Enter adds the figure). <b>Wells</b> limits it to one well, and <b>Rows</b> chooses the electrodes with spikes in that time or all the recorded electrodes. Each recording has its name, a spikes/s strip and the raster grouped by well. A recording that ends before the window does is shaded after its end. The results give, for each recording, the electrodes shown, the spikes and the mean spikes/s in that time.</li>
+  <li>In the tab, each figure has an editable <b>Title</b> and <b>Notes</b> (written under the image), and <b>Results in the image</b> to leave the results out. The preview follows the edits. ↑ ↓ change the order, which sets the numbers in the file names.</li>
+  <li><b>Download PNG</b> saves one figure. <b>Download all (ZIP)</b> saves every image (<code>01_title.png</code>, <code>02_…</code>) and <code>figures.txt</code>, with each figure's title, recording, date, results and notes.</li>
+  <li>The figures are kept only in the page's memory. Closing or reloading the page loses them, and the browser asks for confirmation first.</li>
+</ul>
+<h3>The code</h3>
+<p>The code is in <code>js/figures.js</code>. <code>FIG_SRC</code> lists the charts of each panel: their canvases (the raster is the rate strip and the raster stacked, as on the page), where their legend is and which results to copy. <code>figCapture</code> sets the light theme and <code>FIG_DPR</code> = 3 (read by <code>setup</code>, which sizes every canvas), redraws the panel's charts, copies the canvases into one image, reads the legend (its swatches with their computed colours, gradients and text) and the results, then restores the theme and the screen resolution and redraws again. All this happens before the browser paints, so the page does not flicker. <code>figCompose</code> lays out title, chart, legend, results and notes and draws them at 3×. <code>figRasterMake</code> draws the raster of all open recordings directly at 3×, with the light theme's colours, from each tab's spike times (<code>F.times</code>, <code>F.ch</code>) in the chosen window. <code>zipBlob</code> writes a ZIP archive without compression (PNG files are already compressed), with the CRC-32 checksum of each file.</p>
 </section>
 
 <!-- ================================================================ -->
 <section id="verify">
-<h2>11 · Verification and Python versions</h2>
+<h2>12 · Verification and Python versions</h2>
 <p>Every computation of the page has an independent Python version in <code>python/</code>, and the scripts in <code>verification/</code> check that both give the same results:</p>
 <table class="tt">
   <thead><tr><th>What</th><th>Reference</th><th>Scripts</th></tr></thead>
@@ -376,7 +416,7 @@
 
 <!-- ================================================================ -->
 <section id="index">
-<h2>12 · Index of functions</h2>
+<h2>13 · Index of functions</h2>
 <p>Every function of <code>js/analysis.js</code>, with the section that explains it.</p>
 <div id="fnIndex"></div>
 <div id="extraDefs"></div>
@@ -384,7 +424,7 @@
 
 <!-- ================================================================ -->
 <section id="jsfn">
-<h2>13 · Built-in JavaScript functions</h2>
+<h2>14 · Built-in JavaScript functions</h2>
 <p>The functions and objects that JavaScript itself provides, as used in the code above. In the code boxes they are underlined with dots: hover, tap or focus one (<kbd>Tab</kbd>) to see this explanation in place.</p>
 <dl id="jsGloss" class="gloss"></dl>
 </section>
@@ -402,9 +442,9 @@
 /* Fills the tutorial: definition boxes from INFO (js/info.js), code boxes from the loaded functions. */
 {
   const FN = { parseSpk, crc32, prepare, parseSettings, median, lowerBound, upperBound, windowCounts, readSpike, alignIndex, waveStats, waveMeasures,
-    quantileSorted, sampleSD, binCounts, electrodeStats, isiHistogram, autocorrelogram, nbRequired, nbPooled, nbIsinValues, nbIsin, nbSingle, nbGroup,
-    nbRecruitment, nbRecruit, nbMerge, nbLower, nbUpper, nbDescribe, nbSummary, nbAgreement, nbIsinHist, nbValley, nbWell,
-    crRng, crOutside, crJitter, crUnion, crOverlap, crTiling, crProp, crSttc, crAll, crWellSteps, crWell, crSummary, crByDistance, nbCompare, firingCompare, corrCompare };
+    quantileSorted, sampleSD, binCounts, electrodeStats, electrodeBursts, isiHistogram, autocorrelogram, nbRequired, nbPooled, nbIsinValues, nbIsin, nbSingle, nbGroup,
+    nbRecruitment, nbRecruit, nbMerge, nbLower, nbUpper, nbDescribe, nbSummary, nbAgreement, nbIsinHist, nbValley, nbWell, nbSth, nbSmooth, nbFitExp, nbProfileHalf, nbProfile,
+    crRng, crOutside, crJitter, crUnion, crOverlap, crTiling, crProp, crSttc, crAll, crCcPeak, crWellSteps, crWell, crSummary, crByDistance, nbCompare, firingCompare, corrCompare };
   const esc = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
   // light syntax colouring (comments, strings, keywords, numbers) and popups on built-in JavaScript functions
   const TOK = /(\/\*[\s\S]*?\*\/|\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\b((?:Math|Array|Object|String|Float64Array|Int32Array|Uint32Array)\.\w+)\b|\b(function|const|let|return|if|else|for|while|do|of|in|new|break|continue|throw|try|catch|yield|true|false|null|undefined)\b|\b(Float64Array|Float32Array|Int32Array|Uint32Array|Uint8Array|DataView|TextDecoder|Map|Set|Error|Date|NaN|Infinity)\b|\.([A-Za-z_]\w*)\b|\b(0x[0-9a-fA-F]+|\d+(?:\.\d+)?(?:e-?\d+)?)\b/g;

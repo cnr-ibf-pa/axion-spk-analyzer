@@ -22,11 +22,36 @@ function seqColor(f) { // f in [0,1] -> sequential ramp (light -> dark in light 
   return `rgb(${s[i].map((v, k) => Math.round(v + (s[i + 1][k] - v) * r)).join(",")})`;
 }
 const folded = id => $(id).classList.contains("collapsed");
+const FIGURES_ON = false; // the Figures tab (js/figures.js) is switched off for now: set true and restore its <script> tag in mea_pipeline.html
+let FIG_DPR = 0; // set by js/figures.js while a chart is drawn again for a figure (pixels per CSS pixel)
 function setup(cv) { // device-pixel-ratio aware canvas
-  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  const dpr = FIG_DPR || window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
   cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
   const ctx = cv.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  const z = ZOOM[cv.id]; if (z && z.s > 1 && !FIG_DPR) ctx.setTransform(dpr * z.s, 0, 0, dpr * z.s, dpr * z.tx, dpr * z.ty);   // zoomed view (zoomable plots)
   ctx.font = `14px ${C.font}`; return { ctx, W, H };
+}
+// Zoomable plots: the view is scaled by s about the canvas origin and shifted by (tx, ty) CSS px; drawings use unzoomed coordinates
+const ZOOM = {};
+function zoomXY(cv, e) { const rc = cv.getBoundingClientRect(), z = ZOOM[cv.id] || { s: 1, tx: 0, ty: 0 }; return [(e.clientX - rc.left - z.tx) / z.s, (e.clientY - rc.top - z.ty) / z.s, z.s]; }
+function makeZoomable(cv, redraw) { // pinch or Ctrl/⌘ + scroll zooms at the pointer, + / − buttons at the centre; drag moves; double-click or Reset restores
+  const z = ZOOM[cv.id] = { s: 1, tx: 0, ty: 0 }, wrap = document.createElement("div"), bar = document.createElement("div");
+  wrap.className = "zoomwrap"; cv.before(wrap); wrap.append(cv, bar); bar.className = "zoomctl";
+  bar.innerHTML = `<span class="zl"></span><button type="button" data-z="in" aria-label="Zoom in" title="Zoom in">＋</button><button type="button" data-z="out" aria-label="Zoom out" title="Zoom out">－</button><button type="button" data-z="reset" title="Back to the whole plot (or double-click the plot)">Reset</button>`;
+  cv.title = "Pinch or Ctrl/⌘ + scroll to zoom · drag to move when zoomed · double-click to reset";
+  let raf = 0; const draw = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; redraw(); }); };
+  const ui = () => { bar.querySelector(".zl").textContent = z.s > 1.001 ? `×${fmt(z.s, 1)}` : ""; bar.querySelector("[data-z=out]").disabled = bar.querySelector("[data-z=reset]").disabled = z.s <= 1.001; cv.classList.toggle("zoomed", z.s > 1.001); };
+  const clamp = () => { const W = cv.clientWidth, H = cv.clientHeight; z.tx = Math.min(0, Math.max(W * (1 - z.s), z.tx)); z.ty = Math.min(0, Math.max(H * (1 - z.s), z.ty)); };
+  const zoomAt = (f, px, py) => { const s = Math.min(8, Math.max(1, z.s * f)), k = s / z.s; z.tx = px - (px - z.tx) * k; z.ty = py - (py - z.ty) * k; z.s = s; if (s === 1) z.tx = z.ty = 0; clamp(); ui(); hideTip(); draw(); };
+  cv.addEventListener("wheel", e => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); const rc = cv.getBoundingClientRect(); zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX - rc.left, e.clientY - rc.top); }, { passive: false });
+  bar.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; const a = b.dataset.z;
+    if (a === "reset") { z.s = 1; z.tx = z.ty = 0; ui(); draw(); } else zoomAt(a === "in" ? 1.5 : 1 / 1.5, cv.clientWidth / 2, cv.clientHeight / 2); });
+  cv.addEventListener("dblclick", () => { z.s = 1; z.tx = z.ty = 0; ui(); draw(); });
+  let drag = null;
+  cv.addEventListener("pointerdown", e => { if (z.s <= 1.001 || e.button !== 0) return; drag = { x: e.clientX, y: e.clientY, tx: z.tx, ty: z.ty }; cv.setPointerCapture(e.pointerId); cv.classList.add("dragging"); hideTip(); });
+  cv.addEventListener("pointermove", e => { if (!drag) return; z.tx = drag.tx + e.clientX - drag.x; z.ty = drag.ty + e.clientY - drag.y; clamp(); draw(); });
+  const end = () => { drag = null; cv.classList.remove("dragging"); }; cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
+  ui(); return { dragging: () => !!drag };
 }
 const tip = $("tip");
 function showTip(e, html) {
@@ -556,7 +581,8 @@ const FS = { prm: null, a: 0, T: 1, el: [], wells: [], sort: { key: "well", dir:
 function fsParams() {
   const num = (id, def, lo) => { const v = parseFloat($(id).value); return Number.isFinite(v) && v >= lo ? v : def; };
   return { activePerMin: num("fsActive", 5, 0), fanoBin: num("fsBin", 1, 0.001), shortIsi: num("fsShort", 1.5, 0) / 1000,
-    minIsi: Math.round(num("fsMinIsi", 20, 2)), acgW: num("fsAcgW", 100, 1) / 1000, acgB: num("fsAcgB", 1, 0.08) / 1000 };
+    minIsi: Math.round(num("fsMinIsi", 20, 2)), acgW: num("fsAcgW", 100, 1) / 1000, acgB: num("fsAcgB", 1, 0.08) / 1000,
+    burstIsi: num("nbBIsi", 100, 1) / 1000, burstMinSpikes: Math.round(num("nbBMin", 5, 2)) };   // single-electrode bursts: the burst-grouping settings of Network bursts
 }
 function periodTimes(c) { return timesIn(F, c, FS.a, FS.a + FS.T); } // spike times of electrode c inside the analysis period
 function timesIn(R, c, a, b) { // spike times of electrode c of recording R in [a, b], as Float64Array
@@ -565,9 +591,31 @@ function timesIn(R, c, a, b) { // spike times of electrode c of recording R in [
   let e = lo; hi = idx.length; while (e < hi) { const m = (e + hi) >> 1; if (t[idx[m]] <= b) e = m + 1; else hi = m; }
   return Float64Array.from(idx.subarray(lo, e), i => t[i]);
 }
+// Analysis period: a rule (whole recording, first or last N minutes, from – to, raster window) applied to each recording's duration.
+// The rule is part of the tab's controls, so each recording keeps its own; "Apply to all open recordings" copies it to every tab.
+const PER_IDS = ["fsPeriod", "fsPerMin", "fsFrom", "fsTo"];
+const perCtrl = () => Object.fromEntries(PER_IDS.map(id => [id, $(id).value]));
+function periodRule(c) { // the rule as text, from control values (live or stored per tab)
+  const v = c.fsPeriod; return v === "first" || v === "last" ? `${v} ${c.fsPerMin} min` : v === "custom" ? `${c.fsFrom} – ${c.fsTo}` : v;
+}
+function periodOf(c, dur, win) { // { a, T, note } of the rule c in a recording of duration dur (s); win: the raster window { t0, t1 }
+  const v = c.fsPeriod, m = parseFloat(c.fsPerMin) * 60; let a = 0, b = dur, note = "";
+  if (v === "window") { a = win.t0; b = win.t1; }
+  else if (v === "first" || v === "last") { if (m > 0) { if (v === "first") b = Math.min(dur, m); else a = Math.max(0, dur - m); if (m > dur) note = `the recording lasts ${fmtTime(dur)}, less than ${fmt(m / 60, 2)} min: whole recording used`; } }
+  else if (v === "custom") { const x = parseTime(c.fsFrom), y = parseTime(c.fsTo);
+    if (!(x >= 0 && y > x)) note = "from – to is not a valid period: whole recording used";
+    else if (x >= dur) note = `the recording ends at ${fmtTime(dur)}, before the period starts: whole recording used`;
+    else { a = x; b = Math.min(y, dur); if (y > dur) note = `the recording ends at ${fmtTime(dur)}: period cut there`; } }
+  return { a, T: b - a, note };
+}
+function periodLabel(fs = FS, v = $("fsPeriod").value) { // the period in words, for the panel subtitles
+  const span = `${timeLabel(fs.a, fs.T)} – ${timeLabel(fs.a + fs.T, fs.T)}`;
+  return v === "window" ? `raster window ${span}` : v === "all" ? `whole recording (${fmtTime(fs.T)})` : `period ${span} (${fmtTime(fs.T)})`;
+}
 function computeStats() {
   FS.prm = fsParams();
-  if ($("fsPeriod").value === "window") { FS.a = S.t0; FS.T = S.t1 - S.t0; } else { FS.a = 0; FS.T = F.duration; }
+  const v = $("fsPeriod").value; $("fsCard").querySelector(".fsper-min").hidden = !(v === "first" || v === "last"); $("fsCard").querySelector(".fsper-custom").hidden = v !== "custom";
+  const per = periodOf(perCtrl(), F.duration, S); FS.a = per.a; FS.T = per.T; FS.note = per.note;
   FS.el = [];
   for (const c of F.rows) FS.el[c] = electrodeStats(periodTimes(c), FS.a, FS.T, FS.prm);
   // per well: summaries over active electrodes
@@ -578,17 +626,19 @@ function computeStats() {
     const sum = key => { const v = act.map(c => FS.el[c][key]).filter(Number.isFinite); if (!v.length) return { n: 0 };
       const mu = v.reduce((s, x) => s + x, 0) / v.length; return { n: v.length, med: quantileSorted(Float64Array.from(v).sort(), .5), mean: mu, sd: sampleSD(v, mu) }; };
     return { well: w, treat: F.wells[w] && F.wells[w].what || "", recorded: cs.length, active: act.length, wellRate: tot / FS.T,
-      rate: sum("rate"), cv: sum("cv"), cv2: sum("cv2"), lv: sum("lv"), medIsi: sum("medIsi"), fano: sum("fano") };
+      rate: sum("rate"), cv: sum("cv"), cv2: sum("cv2"), lv: sum("lv"), medIsi: sum("medIsi"), fano: sum("fano"),
+      burstRate: sum("burstRate"), burstDur: sum("burstDur"), burstIbi: sum("burstIbi"), randomPct: sum("randomPct") };
   }).sort((p, q) => (p.treat || "~").localeCompare(q.treat || "~") || p.well.localeCompare(q.well, undefined, { numeric: true }));
 }
 const EL_COLS = [
   ["label", "Electrode", null], ["well", "Well", null], ["treat", "Treatment", null], ["active", "Active", "active"], ["N", "Spikes", "rate"],
   ["rate", "Rate (Hz)", "rate"], ["fano", "Fano", "fano"], ["medIsi", "Median ISI (ms)", "isi"], ["meanIsi", "Mean ISI (ms)", "isi"],
-  ["cv", "CV", "cv"], ["cv2", "CV2", "cv2"], ["lv", "LV", "lv"], ["shortPct", "ISI < limit (%)", "short"]];
+  ["cv", "CV", "cv"], ["cv2", "CV2", "cv2"], ["lv", "LV", "lv"], ["shortPct", "ISI < limit (%)", "short"],
+  ["burstRate", "Bursts/min", "bursts"], ["burstDur", "Burst duration (ms)", "bursts"], ["burstIbi", "Burst interval (s)", "bursts"], ["randomPct", "Random spikes (%)", "bursts"]];
 function elValue(c, k) {
   const ch = F.channels[c], s = FS.el[c];
   if (k === "label") return ch.label; if (k === "well") return ch.well; if (k === "treat") return F.wells[ch.well] && F.wells[ch.well].what || "";
-  if (k === "active") return s.active ? 1 : 0; if (k === "medIsi" || k === "meanIsi") return s[k] * 1000; return s[k];
+  if (k === "active") return s.active ? 1 : 0; if (k === "medIsi" || k === "meanIsi" || k === "burstDur") return s[k] * 1000; return s[k];
 }
 function drawStatsTable() {
   const only = $("fsOnlyActive").checked, { key, dir } = FS.sort;
@@ -601,7 +651,7 @@ function drawStatsTable() {
     const an = Number.isFinite(A), bn = Number.isFinite(B); if (!an || !bn) return an === bn ? ord(p) - ord(q) : an ? -1 : 1; // missing values last
     return (A - B) * dir || ord(p) - ord(q);
   });
-  const d = { rate: 3, fano: 2, medIsi: 1, meanIsi: 1, cv: 2, cv2: 2, lv: 2, shortPct: 2, N: 0 };
+  const d = { rate: 3, fano: 2, medIsi: 1, meanIsi: 1, cv: 2, cv2: 2, lv: 2, shortPct: 2, N: 0, burstRate: 2, burstDur: 0, burstIbi: 2, randomPct: 1 };
   $("fsTable").tHead.innerHTML = "<tr>" + EL_COLS.map(([k, t, info]) => `<th data-k="${k}" class="${["label", "well", "treat"].includes(k) ? "" : "n"}">${t}${key === k ? (dir > 0 ? " ▲" : " ▼") : ""}${info ? ` <button class="ib" data-info="${info}" aria-label="About ${t}">i</button>` : ""}</th>`).join("") + "</tr>";
   $("fsTable").tBodies[0].innerHTML = rows.map(c => {
     const s = FS.el[c];
@@ -618,12 +668,14 @@ function drawWellTable() {
   const mode = $("fsSummary").value, cell = (o, dd) => !o.n ? "–" : mode === "median" ? fmt(o.med, dd) : `${fmt(o.mean, dd)} ± ${fmt(o.sd, dd)}`;
   const ms = o => o.n ? { ...o, med: o.med * 1000, mean: o.mean * 1000, sd: o.sd * 1000 } : o;
   $("fsWells").tHead.innerHTML = `<tr><th>Treatment</th><th>Well</th><th class="n">Active / recorded <button class="ib" data-info="active" aria-label="About active">i</button></th><th class="n">Well rate (spikes/s) <button class="ib" data-info="wellrate" aria-label="About well rate">i</button></th>`
-    + [["Rate (Hz)", "rate"], ["CV", "cv"], ["CV2", "cv2"], ["LV", "lv"], ["Median ISI (ms)", "isi"], ["Fano", "fano"]].map(([t, i]) => `<th class="n">${t} <button class="ib" data-info="${i}" aria-label="About ${t}">i</button></th>`).join("") + "</tr>";
+    + [["Rate (Hz)", "rate"], ["CV", "cv"], ["CV2", "cv2"], ["LV", "lv"], ["Median ISI (ms)", "isi"], ["Fano", "fano"], ["Bursts/min", "bursts"], ["Burst duration (ms)", "bursts"], ["Burst interval (s)", "bursts"], ["Random spikes (%)", "bursts"]]
+      .map(([t, i]) => `<th class="n">${t} <button class="ib" data-info="${i}" aria-label="About ${t}">i</button></th>`).join("") + "</tr>";
   let last = null;
   $("fsWells").tBodies[0].innerHTML = FS.wells.map(w => {
     const first = w.treat !== last; last = w.treat;
     return `<tr class="${first ? "grp" : ""}"><td>${first ? esc(w.treat || "no treatment") : ""}</td><td>${w.well}</td><td class="n">${w.active} / ${w.recorded}</td><td class="n">${fmt(w.wellRate, 2)}</td>`
-      + `<td class="n">${cell(w.rate, 3)}</td><td class="n">${cell(w.cv, 2)}</td><td class="n">${cell(w.cv2, 2)}</td><td class="n">${cell(w.lv, 2)}</td><td class="n">${cell(ms(w.medIsi), 1)}</td><td class="n">${cell(w.fano, 2)}</td></tr>`;
+      + `<td class="n">${cell(w.rate, 3)}</td><td class="n">${cell(w.cv, 2)}</td><td class="n">${cell(w.cv2, 2)}</td><td class="n">${cell(w.lv, 2)}</td><td class="n">${cell(ms(w.medIsi), 1)}</td><td class="n">${cell(w.fano, 2)}</td>`
+      + `<td class="n">${cell(w.burstRate, 2)}</td><td class="n">${cell(ms(w.burstDur), 0)}</td><td class="n">${cell(w.burstIbi, 2)}</td><td class="n">${cell(w.randomPct, 1)}</td></tr>`;
   }).join("");
   $("fsWellNote").textContent = `${mode === "median" ? "Median" : "Mean ± SD"} over the active electrodes of each well. Electrodes in a well are not independent samples: compare treatments across wells.`;
 }
@@ -691,7 +743,8 @@ function drawStatCharts() {
   }
   // headline numbers of the selected electrode
   $("fsSelStats").innerHTML = !s ? "" : [["Rate", `${fmt(s.rate, 3)} Hz`, "rate"], ["Active", s.active ? "yes" : "no", "active"], ["Fano", fmt(s.fano, 2), "fano"], ["Median ISI", `${fmt(s.medIsi * 1000, 1)} ms`, "isi"],
-    ["CV", fmt(s.cv, 2), "cv"], ["CV2", fmt(s.cv2, 2), "cv2"], ["LV", fmt(s.lv, 2), "lv"], [`ISI < ${fmt(prm.shortIsi * 1000, 1)} ms`, `${fmt(s.shortPct, 2)} %`, "short"]]
+    ["CV", fmt(s.cv, 2), "cv"], ["CV2", fmt(s.cv2, 2), "cv2"], ["LV", fmt(s.lv, 2), "lv"], [`ISI < ${fmt(prm.shortIsi * 1000, 1)} ms`, `${fmt(s.shortPct, 2)} %`, "short"],
+    ["Bursts", `${fmt(s.burstRate, 2)} /min`, "bursts"], ["Burst duration", `${fmt(s.burstDur * 1000, 0)} ms`, "bursts"], ["Burst interval", `${fmt(s.burstIbi, 2)} s`, "bursts"], ["Random spikes", `${fmt(s.randomPct, 1)} %`, "bursts"]]
     .map(([k, v, i]) => `<div><span>${k} <button class="ib" data-info="${i}" aria-label="About ${k}">i</button></span><b>${v}</b></div>`).join("")
     + (s.nIsi < prm.minIsi ? `<div style="grid-column:1/-1"><span>ISI statistics need at least ${prm.minIsi} intervals; this electrode has ${s.nIsi}.</span></div>` : "");
 }
@@ -701,8 +754,9 @@ function drawStats() {
   $("fsDead").innerHTML = Number.isFinite(dm) ? `<b>Detector limit:</b> the shortest interval between two spikes of the same electrode in this file is ${fmt(dm, 2)} ms`
     + (F.overlap === "false" && dm >= post / F.fs * 1000 * 0.99 ? ` — just over the ${fmt(post / F.fs * 1000, 2)} ms that each cut-out lasts after the threshold crossing, and the detector settings say "Allow Sample Overlap: false". The detector cannot register a new spike before the previous cut-out ends, so intervals below ${fmt(dm, 2)} ms, the short-ISI percentage and the empty centre of the autocorrelogram reflect the detector, not the neurons.` : ".")
     + ` <button class="ib" data-info="dead" aria-label="About the detector limit">i</button>` : "";
-  const p = $("fsPeriod").value === "window" ? `raster window ${timeLabel(FS.a, FS.T)} – ${timeLabel(FS.a + FS.T, FS.T)}` : `whole recording (${fmtTime(FS.T)})`;
-  $("fsSub").textContent = `Per electrode over the ${p} · active: ≥ ${fmt(FS.prm.activePerMin, 2)} spikes/min · rate bins and Fano factor: ${fmt(FS.prm.fanoBin, 3)} s · ISI statistics from ≥ ${FS.prm.minIsi} intervals · click a row to select the electrode · click i for definitions`;
+  const p = periodLabel();
+  $("fsPerNote").textContent = FS.note ? "Note: " + FS.note : "";
+  $("fsSub").textContent = `Per electrode over the ${p} · active: ≥ ${fmt(FS.prm.activePerMin, 2)} spikes/min · rate bins and Fano factor: ${fmt(FS.prm.fanoBin, 3)} s · ISI statistics from ≥ ${FS.prm.minIsi} intervals · bursts: ≥ ${FS.prm.burstMinSpikes} spikes with every interval ≤ ${fmt(FS.prm.burstIsi * 1000, 0)} ms (the burst-grouping settings of Network bursts) · click a row to select the electrode · click i for definitions`;
   if (["fano", "cv", "cv2", "lv", "medIsi", "shortPct"].includes($("plateMetric").value)) { hit.plateKey = null; drawPlate(); }
   computeNB(); drawNB();
 }
@@ -715,7 +769,14 @@ function showInfo(key) {
   document.addEventListener("click", e => { const b = e.target.closest(".ib"); if (b) { e.preventDefault(); e.stopPropagation(); showInfo(b.dataset.info); } }, true);
   $("infoClose").addEventListener("click", () => $("infoDlg").close());
   $("infoDlg").addEventListener("click", e => { if (e.target === $("infoDlg")) $("infoDlg").close(); });
-  for (const id of ["fsActive", "fsBin", "fsShort", "fsMinIsi", "fsAcgW", "fsAcgB", "fsPeriod"]) $(id).addEventListener("change", () => F && drawStats());
+  for (const id of ["fsActive", "fsBin", "fsShort", "fsMinIsi", "fsAcgW", "fsAcgB", "fsPeriod", "fsPerMin"]) $(id).addEventListener("change", () => F && drawStats());
+  for (const id of ["fsFrom", "fsTo"]) $(id).addEventListener("change", e => { const ok = parseTime(e.target.value) >= 0; e.target.toggleAttribute("aria-invalid", !ok); if (F) drawStats(); });
+  $("fsPerAll").addEventListener("click", () => { // the same period rule in every open recording, each recomputed
+    if (!F) return; const vals = perCtrl(), back = CUR, rule = periodRule(vals); saveTab();
+    for (const t of TABS) { if (t.id === back) continue; Object.assign(t.st.ctrl, vals); CUR = t.id; installTab(t); computeStats(); computeNB(); saveTab(); }
+    CUR = back; F = null; activate(back);
+    $("fsPerNote").textContent = (FS.note ? "Note: " + FS.note + ". " : "") + `Period “${rule === "all" ? "whole recording" : rule === "window" ? "raster window" : rule}” set in all ${TABS.length} open recording${TABS.length > 1 ? "s" : ""}.`;
+  });
   $("fsSummary").addEventListener("change", () => F && drawWellTable());
   $("fsOnlyActive").addEventListener("change", () => F && drawStatsTable());
   $("fsTable").addEventListener("click", e => {
@@ -734,14 +795,14 @@ function showInfo(key) {
   const num = (v, d) => Number.isFinite(v) ? v.toFixed(d) : "";
   $("fsCsvEl").addEventListener("click", () => {
     if (!F) return; const p = FS.prm;
-    csv(`${base()}_electrode_stats.csv`, `electrode,well,treatment,active,spikes,period_start_s,period_s,rate_hz,fano,median_isi_ms,mean_isi_ms,cv,cv2,lv,isi_below_${p.shortIsi * 1000}ms_pct,n_isi`,
+    csv(`${base()}_electrode_stats.csv`, `electrode,well,treatment,active,spikes,period_start_s,period_s,rate_hz,fano,median_isi_ms,mean_isi_ms,cv,cv2,lv,isi_below_${p.shortIsi * 1000}ms_pct,n_isi,bursts,bursts_per_min,burst_duration_ms,burst_interval_s,spikes_per_burst,random_spikes_pct`,
       F.rows.map(c => { const s = FS.el[c], ch = F.channels[c], tr = F.wells[ch.well] && F.wells[ch.well].what || "";
-        return [ch.label, ch.well, `"${tr.replace(/"/g, '""')}"`, s.active ? 1 : 0, s.N, num(FS.a, 6), num(FS.T, 6), num(s.rate, 6), num(s.fano, 6), num(s.medIsi * 1000, 6), num(s.meanIsi * 1000, 6), num(s.cv, 6), num(s.cv2, 6), num(s.lv, 6), num(s.shortPct, 6), s.nIsi].join(","); }));
+        return [ch.label, ch.well, `"${tr.replace(/"/g, '""')}"`, s.active ? 1 : 0, s.N, num(FS.a, 6), num(FS.T, 6), num(s.rate, 6), num(s.fano, 6), num(s.medIsi * 1000, 6), num(s.meanIsi * 1000, 6), num(s.cv, 6), num(s.cv2, 6), num(s.lv, 6), num(s.shortPct, 6), s.nIsi, s.bursts, num(s.burstRate, 6), num(s.burstDur * 1000, 6), num(s.burstIbi, 6), num(s.burstSpikes, 6), num(s.randomPct, 6)].join(","); }));
   });
   $("fsCsvWell").addEventListener("click", () => {
-    if (!F) return; const keys = ["rate", "cv", "cv2", "lv", "medIsi", "fano"];
+    if (!F) return; const keys = ["rate", "cv", "cv2", "lv", "medIsi", "fano", "burstRate", "burstDur", "burstIbi", "randomPct"];
     csv(`${base()}_well_stats.csv`, "well,treatment,active,recorded,well_rate_spikes_per_s," + keys.flatMap(k => [`${k}_median`, `${k}_mean`, `${k}_sd`, `${k}_n`]).join(","),
-      FS.wells.map(w => [w.well, `"${w.treat.replace(/"/g, '""')}"`, w.active, w.recorded, num(w.wellRate, 6), ...keys.flatMap(k => { const o = w[k], f = k === "medIsi" ? 1000 : 1; return [num(o.med * f, 6), num(o.mean * f, 6), num(o.sd * f, 6), o.n]; })].join(",")));
+      FS.wells.map(w => [w.well, `"${w.treat.replace(/"/g, '""')}"`, w.active, w.recorded, num(w.wellRate, 6), ...keys.flatMap(k => { const o = w[k], f = k === "medIsi" || k === "burstDur" ? 1000 : 1; return [num(o.med * f, 6), num(o.mean * f, 6), num(o.sd * f, 6), o.n]; })].join(",")));
   });
 }
 
@@ -757,7 +818,7 @@ function nbParams() {
   const num = (id, def, lo) => { const v = parseFloat($(id).value); return Number.isFinite(v) && v >= lo ? v : def; };
   return { minEl: Math.round(num("nbMinEl", 3, 1)), isinN: Math.round(num("nbN", 10, 2)), isinThr: num("nbThr", 25, 0.1) / 1000, isinMinSpikes: Math.round(num("nbMinSp", 10, 1)),
     burstIsi: num("nbBIsi", 100, 1) / 1000, burstMinSpikes: Math.round(num("nbBMin", 5, 2)), onsetGap: num("nbGap", 100, 1) / 1000, groupPct: Math.min(100, num("nbGPct", 20, 0)),
-    recBin: num("nbBin", 50, 1) / 1000, recPct: Math.min(100, num("nbRPct", 25, 0)) };
+    recBin: num("nbBin", 50, 1) / 1000, recPct: Math.min(100, num("nbRPct", 25, 0)), prBin: num("nbPrBin", 10, 0.5) / 1000, prSmooth: Math.round(num("nbPrSm", 5, 1)) };
 }
 const wellOrder = (a, b) => a.charCodeAt(0) - b.charCodeAt(0) || parseInt(a.slice(1)) - parseInt(b.slice(1));
 function computeNB() {
@@ -767,6 +828,7 @@ function computeNB() {
     const r = nbWell(trains, FS.a, FS.T, NB.prm);
     r.trains = trains; r.rec = nbRecruitment(trains, FS.a, FS.T, NB.prm.recBin); r.recReq = nbRequired(NB.prm.recPct, trains.length, NB.prm.minEl);
     r.groupReq = nbRequired(NB.prm.groupPct, trains.length, NB.prm.minEl); r.isinD = nbIsinValues(r.s, NB.prm.isinN);
+    r.shape = {}; for (const m of NB_METHODS) r.shape[m] = nbProfile(r.s, FS.a, FS.T, r.bursts[m], { bin: NB.prm.prBin, smooth: NB.prm.prSmooth, half: nbProfileHalf(r.bursts[m]) });
     NB.res.set(w, r);
   }
   const sel = $("nbWell"), wells = [...NB.res.keys()];
@@ -777,10 +839,38 @@ function computeNB() {
 function drawNB() {
   if (!NB.prm) return;
   const r = NB.res.get(NB.well), p = NB.prm;
-  const per = $("fsPeriod").value === "window" ? `raster window ${timeLabel(FS.a, FS.T)} – ${timeLabel(FS.a + FS.T, FS.T)}` : `whole recording (${fmtTime(FS.T)})`;
+  const per = periodLabel();
   $("nbSub").innerHTML = !r ? "" : `Well ${NB.well}: ${r.active} active electrodes (≥ ${fmt(FS.prm.activePerMin, 2)} spikes/min), ${fmt(r.spikes, 0)} spikes in the ${per}. Period and active threshold are those of Firing statistics. `
     + `Required electrodes: grouping ≥ ${r.groupReq}, recruitment ≥ ${r.recReq}, ISI<sub>N</sub> ≥ ${p.minEl}.`;
-  drawNbTimeline(); drawNbOverview(); drawNbHist(); drawNbAgree(); drawNbTable(); drawCR();
+  drawNbTimeline(); drawNbOverview(); drawNbHist(); drawNbAgree(); drawNbShape(); drawNbTable(); drawCR();
+}
+// Average network-burst shape of the well shown, for the method chosen (computed for every method in computeNB)
+function drawNbShape() {
+  if (folded("nbCard")) return;
+  const r = NB.res.get(NB.well), m = $("nbPrM").value, cv = $("nbShape"), { ctx, W, H } = setup(cv); NB.shp = null;
+  const pr = r && r.shape[m], p = NB.prm, ms = v => v * 1000;
+  $("nbShapeSub").innerHTML = !pr ? "" : `${NB_NAME[m]} network bursts of well ${NB.well}: the pooled spikes of its ${r.active} active electrodes counted in ${fmt(ms(p.prBin), 1)} ms bins, smoothed over ${p.prSmooth} bin${p.prSmooth > 1 ? "s" : ""}, `
+    + `each network burst aligned on its peak, averaged over ±${fmt(pr.lag[pr.lag.length - 1], 2)} s and scaled so that 0 is the level between bursts and 1 the peak. Rise and decay are measured between the 10 % and 90 % crossings.`;
+  const empty = msg => { ctx.fillStyle = C.muted; ctx.textAlign = "center"; ctx.fillText(msg, W / 2, H / 2); };
+  const st = (k, v, i) => `<div><span>${k}${i ? ` <button class="ib" data-info="${i}" aria-label="About ${k}">i</button>` : ""}</span><b>${v}</b></div>`, fd = (v, d = 0) => Number.isFinite(v) ? (Math.abs(v) >= 1 ? fmt(v, 2) + " s" : fmt(v * 1000, d) + " ms") : "–";
+  if (!pr || !pr.n) { empty(r ? `No ${NB_NAME[m].replace(/<\/?sub>/g, "")} network bursts in this well` : ""); $("nbShapeStats").innerHTML = ""; return; }
+  const fin = Array.from(pr.norm).filter(Number.isFinite), lo = Math.min(0, ...fin), half = pr.lag[pr.lag.length - 1], sc = half >= 2 ? 1 : 1000, unit = sc === 1 ? "s" : "ms";
+  const y0 = Math.floor(lo * 10) / 10, f = axesFrame(ctx, W, H, { x0: -half * sc, x1: half * sc, y0, y1: 1.05, xTicks: niceTicks(-half * sc, half * sc, 8), yTicks: niceTicks(y0, 1, 5),
+    xFmt: v => fmt(v, sc === 1 ? 1 : 0), yFmt: v => fmt(v, 1), xLabel: `time from the peak (${unit})`, yLabel: "normalised activity" });
+  ctx.strokeStyle = C.muted; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
+  for (const v of [.1, .9]) { const y = Math.round(f.fy(v)) + .5; ctx.beginPath(); ctx.moveTo(f.L, y); ctx.lineTo(f.L + f.pw, y); ctx.stroke(); }
+  ctx.setLineDash([]); ctx.strokeStyle = C.axis; const x0 = Math.round(f.fx(0)) + .5; ctx.beginPath(); ctx.moveTo(x0, f.T); ctx.lineTo(x0, f.T + f.ph); ctx.stroke();
+  ctx.strokeStyle = C.accent; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.beginPath(); let on = false;
+  pr.lag.forEach((t, j) => { const v = pr.norm[j]; if (!Number.isFinite(v)) { on = false; return; } const x = f.fx(t * sc), y = f.fy(v); on ? ctx.lineTo(x, y) : ctx.moveTo(x, y); on = true; }); ctx.stroke();
+  const curve = (fit, span, dir) => { if (!fit || !Number.isFinite(fit.tau)) return; ctx.strokeStyle = C.ink; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]); ctx.beginPath();
+    for (let k = 0; k <= 60; k++) { const t = span[0] + (span[1] - span[0]) * k / 60, x = f.fx(t * sc), y = f.fy(fit.A * Math.exp(dir * (t - fit.t0) / fit.tau)); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke(); ctx.setLineDash([]); };
+  curve(pr.rise, pr.riseIdx, 1); curve(pr.decay, pr.decayIdx, -1);
+  NB.shp = { f, pr, sc, unit };
+  const tau = x => !x || !Number.isFinite(x.tau) ? "–" : `${fd(x.tau, 1)} (r² ${fmt(x.r2, 2)})`;
+  $("nbShapeStats").innerHTML = st("Network bursts averaged", fmt(pr.n, 0)) + st("Peak of the average", `${fmt(pr.peakRate, 0)} spikes/s`) + st("Level between bursts", `${fmt(pr.base, 0)} spikes/s`)
+    + st("Rise 10 → 90 %", fd(pr.rise1090), "nbShape") + st("τ rise", tau(pr.rise), "nbShape") + st("Decay 90 → 10 %", fd(pr.decay9010), "nbShape") + st("τ decay", tau(pr.decay), "nbShape")
+    + (!Number.isFinite(pr.rise1090) || !Number.isFinite(pr.decay9010) ? `<div style="grid-column:1/-1"><span>The average does not cross 10 % and 90 % on both sides of the peak within the window: the events are too short for the bin, or sit inside larger bursts. Try a smaller bin or another method.</span></div>` : "")
+    + (pr.rise && pr.rise.r2 < .8 || pr.decay && pr.decay.r2 < .8 ? `<div style="grid-column:1/-1"><span>r² below 0.8: the exponential describes this side poorly; prefer the 10–90 % time.</span></div>` : "");
 }
 function nbSetView(a, b) {
   const lo = FS.a, hi = FS.a + FS.T, span = Math.min(Math.max(b - a, 2 / F.fs), hi - lo);
@@ -858,20 +948,29 @@ function drawNbAgree() {
 }
 function drawNbTable() {
   const cols = [["n", "Network bursts", 0, 1], ["perMin", "per min", 2, 1], ["durMedian", "Median duration (ms)", 0, 1000], ["durMean", "Mean duration (ms)", 0, 1000], ["ibiMean", "Mean interval (s)", 2, 1],
-    ["ibiCv", "Interval CV", 2, 1], ["spikesMedian", "Median spikes", 0, 1], ["electrodesMedian", "Median electrodes", 1, 1], ["pctSpikes", "Spikes in NBs (%)", 1, 1]];
+    ["ibiCv", "Interval CV", 2, 1], ["spikesMedian", "Median spikes", 0, 1], ["electrodesMedian", "Median electrodes", 1, 1], ["pctSpikes", "Spikes in NBs (%)", 1, 1],
+    ["rise1090", "Rise 10–90 % (ms)", 0, 1000, true], ["decay9010", "Decay 90–10 % (ms)", 0, 1000, true], ["tauRise", "τ rise (ms)", 0, 1000, true], ["tauDecay", "τ decay (ms)", 0, 1000, true]];
+  const val = (r, m, k, sh) => { if (!sh) return r.summary[m][k]; const p = r.shape[m]; return k === "tauRise" ? (p.rise ? p.rise.tau : NaN) : k === "tauDecay" ? (p.decay ? p.decay.tau : NaN) : p[k]; };
   $("nbTable").tHead.innerHTML = `<tr><th>Treatment</th><th>Well</th><th class="n">Active</th><th>Method</th>${cols.map(c => `<th class="n">${c[1]}</th>`).join("")}</tr>`;
   const wells = [...NB.res.keys()].sort((a, b) => ((F.wells[a] && F.wells[a].what) || "~").localeCompare((F.wells[b] && F.wells[b].what) || "~") || wellOrder(a, b));
   $("nbTable").tBodies[0].innerHTML = wells.map(w => { const r = NB.res.get(w), tr = F.wells[w] && F.wells[w].what || "no treatment";
     return NB_METHODS.map((m, i) => `<tr data-w="${w}" class="${i === 0 ? "grp" : ""}${w === NB.well ? " sel" : ""}${r.active ? "" : " inactive"}" style="cursor:pointer">`
       + `<td>${i === 0 ? esc(tr) : ""}</td><td>${i === 0 ? w : ""}</td><td class="n">${i === 0 ? r.active : ""}</td><td><span class="sw" style="background:var(--${NB_COL[m]});display:inline-block;vertical-align:-1px;margin-right:6px"></span>${NB_NAME[m]}</td>`
-      + cols.map(([k, , d, f]) => `<td class="n">${fmt(r.summary[m][k] * f, d)}</td>`).join("") + "</tr>").join(""); }).join("");
+      + cols.map(([k, , d, f, sh]) => `<td class="n">${fmt(val(r, m, k, sh) * f, d)}</td>`).join("") + "</tr>").join(""); }).join("");
 }
 function nbTip(m, i) {
   const r = NB.res.get(NB.well), b = r.bursts[m][i];
   return `<b>${NB_NAME[m]} · network burst ${i + 1} of ${r.bursts[m].length}</b><br>${fmt(b.start, 3)} – ${fmt(b.end, 3)} s · ${fmt(b.duration * 1000, 1)} ms<br>${fmt(b.spikes, 0)} spikes on ${b.electrodes} of ${r.active} electrodes`;
 }
 {
-  for (const id of ["nbMinEl", "nbN", "nbThr", "nbMinSp", "nbBIsi", "nbBMin", "nbGap", "nbGPct", "nbBin", "nbRPct"]) $(id).addEventListener("change", () => { if (F) { computeNB(); drawNB(); } });
+  for (const id of ["nbMinEl", "nbN", "nbThr", "nbMinSp", "nbGap", "nbGPct", "nbBin", "nbRPct"]) $(id).addEventListener("change", () => { if (F) { computeNB(); drawNB(); } });
+  for (const id of ["nbBIsi", "nbBMin"]) $(id).addEventListener("change", () => F && drawStats());
+  for (const id of ["nbPrBin", "nbPrSm"]) $(id).addEventListener("change", () => { if (F) { computeNB(); drawNB(); } });
+  $("nbPrM").addEventListener("change", () => F && drawNbShape());
+  $("nbShape").addEventListener("mousemove", e => { const h = NB.shp; if (!h) return hideTip(); const rc = e.target.getBoundingClientRect(), x = e.clientX - rc.left;
+    const t = ((x - h.f.L) / h.f.pw * 2 - 1) * h.pr.lag[h.pr.lag.length - 1], j = Math.round(t / (h.pr.lag[1] - h.pr.lag[0])) + (h.pr.lag.length - 1) / 2;
+    if (j < 0 || j >= h.pr.lag.length) return hideTip(); showTip(e, `<b>${fmt(h.pr.lag[j] * h.sc, h.sc === 1 ? 2 : 0)} ${h.unit} from the peak</b><br>${fmt(h.pr.norm[j], 3)} of the peak · ${fmt(h.pr.rate[j], 0)} spikes/s`); });
+  $("nbShape").addEventListener("mouseleave", hideTip);   // also the single-electrode bursts of Firing statistics
   $("nbWell").addEventListener("change", e => { NB.well = e.target.value; drawNB(); });
   $("nbValley").addEventListener("click", () => {
     const r = NB.res.get(NB.well); if (!r) return; const ih = nbIsinHist(r.isinD, 10, 1e-4, 100), v = nbValley(ih.h, 1e-4, 10);
@@ -912,13 +1011,15 @@ function nbTip(m, i) {
   $("nbTable").addEventListener("click", e => { const tr = e.target.closest("tr[data-w]"); if (tr && tr.dataset.w !== NB.well) { NB.well = tr.dataset.w; $("nbWell").value = NB.well; drawNB(); } });
   const csv = (name, rows) => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([rows.join("\n")], { type: "text/csv" })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
   const prmLine = () => { const p = NB.prm; return `# period ${FS.a}-${FS.a + FS.T} s; active >= ${FS.prm.activePerMin} spikes/min; electrodes >= ${p.minEl}; ISI_N: N=${p.isinN}, ISI_N <= ${p.isinThr * 1000} ms, spikes >= ${p.isinMinSpikes}; `
-    + `grouping: burst ISI <= ${p.burstIsi * 1000} ms, spikes per burst >= ${p.burstMinSpikes}, onset gap <= ${p.onsetGap * 1000} ms, electrodes >= ${p.groupPct} % of active; recruitment: bin ${p.recBin * 1000} ms, electrodes >= ${p.recPct} % of active`; };
+    + `grouping: burst ISI <= ${p.burstIsi * 1000} ms, spikes per burst >= ${p.burstMinSpikes}, onset gap <= ${p.onsetGap * 1000} ms, electrodes >= ${p.groupPct} % of active; recruitment: bin ${p.recBin * 1000} ms, electrodes >= ${p.recPct} % of active; shape: bin ${p.prBin * 1000} ms, smoothing ${p.prSmooth} bins`; };
   const q = s => `"${String(s).replace(/"/g, '""')}"`, num = (v, d) => Number.isFinite(v) ? v.toFixed(d) : "";
   $("nbCsv").addEventListener("click", () => { if (!F || !NB.prm) return; const rows = [prmLine(), "well,treatment,method,index,start_s,end_s,duration_ms,spikes,electrodes"];
     for (const [w, r] of NB.res) for (const m of NB_METHODS) r.bursts[m].forEach((b, i) => rows.push([w, q(F.wells[w] && F.wells[w].what || ""), m, i + 1, b.start.toFixed(6), b.end.toFixed(6), (b.duration * 1000).toFixed(3), b.spikes, b.electrodes].join(",")));
     csv(`${F.name.replace(/\.spk$/i, "")}_network_bursts.csv`, rows); });
-  $("nbCsvSum").addEventListener("click", () => { if (!F || !NB.prm) return; const rows = [prmLine(), "well,treatment,method,active,n,per_min,dur_median_ms,dur_mean_ms,ibi_mean_s,ibi_cv,spikes_median,electrodes_median,pct_spikes"];
-    for (const [w, r] of NB.res) for (const m of NB_METHODS) { const s = r.summary[m]; rows.push([w, q(F.wells[w] && F.wells[w].what || ""), m, r.active, s.n, num(s.perMin, 6), num(s.durMedian * 1000, 6), num(s.durMean * 1000, 6), num(s.ibiMean, 6), num(s.ibiCv, 6), num(s.spikesMedian, 6), num(s.electrodesMedian, 6), num(s.pctSpikes, 6)].join(",")); }
+  $("nbCsvSum").addEventListener("click", () => { if (!F || !NB.prm) return; const rows = [prmLine(), "well,treatment,method,active,n,per_min,dur_median_ms,dur_mean_ms,ibi_mean_s,ibi_cv,spikes_median,electrodes_median,pct_spikes,shape_n,shape_peak_spikes_per_s,shape_base_spikes_per_s,rise_10_90_ms,decay_90_10_ms,tau_rise_ms,tau_rise_r2,tau_decay_ms,tau_decay_r2"];
+    for (const [w, r] of NB.res) for (const m of NB_METHODS) { const s = r.summary[m], h = r.shape[m], rs = h.rise || {}, dc = h.decay || {};
+      rows.push([w, q(F.wells[w] && F.wells[w].what || ""), m, r.active, s.n, num(s.perMin, 6), num(s.durMedian * 1000, 6), num(s.durMean * 1000, 6), num(s.ibiMean, 6), num(s.ibiCv, 6), num(s.spikesMedian, 6), num(s.electrodesMedian, 6), num(s.pctSpikes, 6),
+        h.n, num(h.peakRate, 4), num(h.base, 4), num(h.rise1090 * 1000, 4), num(h.decay9010 * 1000, 4), num(rs.tau * 1000, 4), num(rs.r2, 4), num(dc.tau * 1000, 4), num(dc.r2, 4)].join(",")); }
     csv(`${F.name.replace(/\.spk$/i, "")}_network_burst_summary.csv`, rows); });
 }
 
@@ -933,6 +1034,7 @@ const CR_EXCL = { all: "all spikes", isin: "spikes outside ISI_N network bursts"
 function crParamsOf(ctrl) { // controls (as stored per tab) -> parameters in s
   const num = (v, def, lo) => { const x = parseFloat(v); return Number.isFinite(x) && x >= lo ? x : def; };
   return { dt: num(ctrl.crDt, 10, 0.1) / 1000, jitter: num(ctrl.crJit, 50, 1) / 1000, nSur: Math.min(999, Math.round(num(ctrl.crSur, 19, 0))), seed: 1,
+    ccW: num(ctrl.crCcW, 150, 1) / 1000, ccB: num(ctrl.crCcB, 5, 0.1) / 1000,
     excl: ["isin", "group", "recruit"].includes(ctrl.crSpikes) ? ctrl.crSpikes : "all" };
 }
 function tabView(t) { // recording, analysis state and controls of tab t (the live ones for the tab on show)
@@ -976,7 +1078,7 @@ function drawCR() {
   const s = crState(t), wells = [...F.recordedWells].sort(wellOrder), act = w => F.rows.filter(c => F.channels[c].well === w && FS.el[c] && FS.el[c].active).length;
   if (!wells.includes(CR.well)) CR.well = NB.well && wells.includes(NB.well) ? NB.well : wells[0] || null;
   $("crWell").innerHTML = wells.map(w => `<option value="${w}"${w === CR.well ? " selected" : ""}>${w}${F.wells[w] && F.wells[w].what ? " · " + esc(F.wells[w].what) : ""} · ${act(w)} active</option>`).join("");
-  const per = $("fsPeriod").value === "window" ? `raster window ${timeLabel(FS.a, FS.T)} – ${timeLabel(FS.a + FS.T, FS.T)}` : `whole recording (${fmtTime(FS.T)})`;
+  const per = periodLabel();
   if (!s.done) {
     $("crSub").textContent = `Computing the STTC of every pair of active electrodes and of ${s.p.nSur} jittered surrogates… ${Math.round(100 * s.frac)} %`;
     for (const id of ["crMat", "crDist"]) { const { ctx, W, H } = setup($(id)); ctx.fillStyle = C.muted; ctx.textAlign = "center"; ctx.fillText("Computing…", W / 2, H / 2); }
@@ -984,7 +1086,7 @@ function drawCR() {
   }
   const r = s.res.get(CR.well), p = s.p;
   $("crSub").innerHTML = !r ? "" : `Well ${CR.well}: ${r.n} active electrodes, ${r.summary.pairs} pairs, ${CR_EXCL[p.excl]}, in the ${per}. `
-    + `STTC window ±${fmt(p.dt * 1000, 2)} ms. ${p.nSur ? `A pair is <b>correlated</b> when its STTC is larger than in all ${p.nSur} surrogates with every spike jittered by up to ±${fmt(p.jitter * 1000, 1)} ms (p ≤ ${fmt(1 / (p.nSur + 1), 3)}).` : "No surrogates: significance not tested."} `
+    + `STTC window ±${fmt(p.dt * 1000, 2)} ms; cross-correlation ±${fmt(p.ccW * 1000, 0)} ms in ${fmt(p.ccB * 1000, 1)} ms bins (C_peak). ${p.nSur ? `A pair is <b>correlated</b> when its STTC is larger than the STTC of each of ${p.nSur} surrogates: copies of the two spike trains with every spike moved at random by up to ±${fmt(p.jitter * 1000, 1)} ms (p ≤ ${fmt(1 / (p.nSur + 1), 3)}).` : "No surrogates: significance not tested."} `
     + `Period and active electrodes are those of Firing statistics; distances in electrode spacings.`;
   drawCrCharts(); drawCrTable(s);
 }
@@ -1001,13 +1103,14 @@ function drawCrCharts() {
     const { ctx, W, H } = setup(cv);
     if (n < 2) { ctx.fillStyle = C.muted; ctx.textAlign = "center"; ctx.fillText(n ? "Only one active electrode: no pairs" : "No active electrodes in this well", W / 2, H / 2); }
     else {
-      const fin = r.pairs.map(q => q.sttc).filter(Number.isFinite), hi = $("crScale").value === "well" ? Math.max(1e-9, ...fin) : 1, col = v => seqColor(0.08 + 0.92 * Math.min(1, Math.max(0, v / hi)));
-      CR.hi = hi;
+      const vk = $("crMatV").value === "cpeak" ? "cpeak" : "sttc", fin = r.pairs.map(q => q[vk]).filter(Number.isFinite);
+      const hi = $("crScale").value === "well" || vk === "cpeak" ? Math.max(1e-9, ...fin) : 1, col = v => seqColor(0.08 + 0.92 * Math.min(1, Math.max(0, v / hi)));
+      CR.hi = hi; CR.vk = vk;
       const { ix, at } = crOrder(r), cs = side / n, x0 = L + Math.max(0, (W - L - 8 - side) / 2), lab = k => { const ch = F.channels[r.electrodes[ix[k]]]; return `${ch.ec}${ch.er}`; };
       ctx.fillStyle = C.grid; for (let k = 0; k < n; k++) ctx.fillRect(x0 + k * cs, T + k * cs, cs, cs);
       for (const q of r.pairs) {
         const u = Math.min(at[q.i], at[q.j]), v = Math.max(at[q.i], at[q.j]), g = cs > 6 ? 1 : 0;
-        ctx.fillStyle = Number.isFinite(q.sttc) ? col(q.sttc) : C.empty; ctx.fillRect(x0 + v * cs, T + u * cs, cs - g, cs - g);   // row u < column v: upper right
+        ctx.fillStyle = Number.isFinite(q[vk]) ? col(q[vk]) : C.empty; ctx.fillRect(x0 + v * cs, T + u * cs, cs - g, cs - g);   // row u < column v: upper right
         ctx.fillStyle = q.sig ? C["ink-2"] : C.empty; ctx.fillRect(x0 + u * cs, T + v * cs, cs - g, cs - g);                                                              // mirrored: lower left
       }
       const sk = S.sel >= 0 ? r.electrodes.indexOf(S.sel) : -1;
@@ -1019,8 +1122,9 @@ function drawCrCharts() {
       CR.mat = { x0, T, cs, n, ix, at, r };
     }
     const ramp = `linear-gradient(90deg,${[0, .25, .5, .75, 1].map(f => seqColor(.08 + .92 * f)).join(",")})`;
-    $("crLegend").innerHTML = `<span>upper right: STTC</span><span>≤ 0</span><span class="ramp" style="background:${ramp}"></span><span>${CR.hi === 1 || !CR.hi ? "1" : fmt(CR.hi, 3) + " (largest)"}</span>`
-      + `<span>lower left: <span class="sw" style="background:var(--ink-2)"></span> correlated <span class="sw" style="background:var(--empty)"></span> not correlated</span><span style="color:var(--muted)">click a cell to select its row's electrode</span>`;
+    const isC = CR.vk === "cpeak"; $("crMatTitle").textContent = isC ? "C_peak of every pair" : "STTC of every pair";
+    $("crLegend").innerHTML = `<span>upper right: ${isC ? "C_peak" : "STTC"}</span><span>${isC ? "0" : "≤ 0"}</span><span class="ramp" style="background:${ramp}"></span><span>${CR.hi === 1 || !CR.hi ? "1" : fmt(CR.hi, 3) + " (largest)"}</span>`
+      + `<span>lower left: <span class="sw" style="background:var(--ink-2)"></span> correlated <span class="sw" style="background:var(--empty)"></span> not correlated (STTC test)</span><span style="color:var(--muted)">click a cell to select its row's electrode</span>`;
   }
   // 2. STTC against distance; pairs of the selected electrode ringed
   { const cv = $("crDist"), { ctx, W, H } = setup(cv), ok = r ? r.pairs.filter(q => Number.isFinite(q.sttc)) : [];
@@ -1042,10 +1146,12 @@ function drawCrCharts() {
 }
 function crPairTip(q) {
   const A = F.channels[q.a].label, B = F.channels[q.b].label;
-  return `<b>${A} – ${B}</b><br>STTC ${fmt(q.sttc, 3)}${Number.isFinite(q.nullMax) ? ` · largest surrogate ${fmt(q.nullMax, 3)}` : ""}<br>${q.sig ? "correlated" : "not correlated"} · distance ${fmt(q.dist, 2)} spacings`;
+  return `<b>${A} – ${B}</b><br>STTC ${fmt(q.sttc, 3)}${Number.isFinite(q.nullMax) ? ` · largest surrogate ${fmt(q.nullMax, 3)}` : ""}<br>${q.sig ? "correlated" : "not correlated"} · distance ${fmt(q.dist, 2)} spacings`
+    + (Number.isFinite(q.cpeak) ? `<br>C_peak ${fmt(q.cpeak, 4)} at ${fmt(q.cpeakLag * 1000, 1)} ms (${B} after ${A} when positive)` : "");
 }
 function drawCrTable(s) {
-  const cols = [["pairs", "Pairs", 0], ["median", "Median STTC", 3], ["mean", "Mean STTC", 3], ["pctSig", "Correlated pairs (%)", 1], ["near", "Neighbours: median STTC", 3], ["far", "≥ 4 spacings: median STTC", 3]];
+  const cols = [["pairs", "Pairs", 0], ["median", "Median STTC", 3], ["mean", "Mean STTC", 3], ["pctSig", "Correlated pairs (%)", 1], ["near", "Neighbours: median STTC", 3], ["far", "≥ 4 spacings: median STTC", 3],
+    ["cpeakMean", "Mean C_peak", 4], ["cpeakMedian", "Median C_peak", 4]];
   $("crTable").tHead.innerHTML = `<tr><th>Treatment</th><th>Well</th><th class="n">Active</th>${cols.map(c => `<th class="n">${c[1]}</th>`).join("")}</tr>`;
   const wells = [...s.res.keys()].sort((a, b) => ((F.wells[a] && F.wells[a].what) || "~").localeCompare((F.wells[b] && F.wells[b].what) || "~") || wellOrder(a, b));
   let last = null;
@@ -1054,8 +1160,8 @@ function drawCrTable(s) {
       + cols.map(([k, , d]) => `<td class="n">${fmt(r.summary[k], d)}</td>`).join("") + "</tr>"; }).join("");
 }
 {
-  for (const id of ["crDt", "crSpikes", "crJit", "crSur"]) $(id).addEventListener("change", () => F && drawCR());
-  $("crScale").addEventListener("change", () => F && drawCrCharts());
+  for (const id of ["crDt", "crSpikes", "crJit", "crSur", "crCcW", "crCcB"]) $(id).addEventListener("change", () => F && drawCR());
+  for (const id of ["crScale", "crMatV"]) $(id).addEventListener("change", () => F && drawCrCharts());
   $("crWell").addEventListener("change", e => { CR.well = e.target.value; drawCR(); });
   $("crTable").addEventListener("click", e => { const tr = e.target.closest("tr[data-w]"); if (tr && tr.dataset.w !== CR.well) { CR.well = tr.dataset.w; drawCR(); } });
   const pos = (e, cv) => { const rc = cv.getBoundingClientRect(); return [e.clientX - rc.left, e.clientY - rc.top]; };
@@ -1071,10 +1177,10 @@ function drawCrTable(s) {
     const m = h.md.find(m => Math.hypot(h.f.fx(m.d) - x, h.f.fy(m.median) - y) < 8); m ? showTip(e, `<b>Distance ≈ ${m.d} spacing${m.d === 1 ? "" : "s"}</b><br>median STTC ${fmt(m.median, 3)} over ${m.n} pairs`) : hideTip(); });
   $("crDist").addEventListener("mouseleave", hideTip);
   $("crCsv").addEventListener("click", () => { const t = TABS.find(t => t.id === CUR); if (!F || !t || !t.cr || !t.cr.done) return; const p = t.cr.p;
-    const rows = [`# period ${FS.a}-${FS.a + FS.T} s; active >= ${FS.prm.activePerMin} spikes/min; ${CR_EXCL[p.excl]}; STTC dt +-${p.dt * 1000} ms; ${p.nSur} surrogates, jitter +-${p.jitter * 1000} ms; distance in electrode spacings`,
-      "well,treatment,electrode_a,electrode_b,distance_spacings,sttc,surrogate_max,correlated"];
+    const rows = [`# period ${FS.a}-${FS.a + FS.T} s; active >= ${FS.prm.activePerMin} spikes/min; ${CR_EXCL[p.excl]}; STTC dt +-${p.dt * 1000} ms; ${p.nSur} surrogates, jitter +-${p.jitter * 1000} ms; cross-correlation +-${p.ccW * 1000} ms, bin ${p.ccB * 1000} ms, normalised by sqrt(Na*Nb); distance in electrode spacings`,
+      "well,treatment,electrode_a,electrode_b,distance_spacings,sttc,surrogate_max,correlated,cpeak,cpeak_lag_ms"];
     for (const [w, r] of t.cr.res) for (const q of r.pairs) rows.push([w, `"${String(F.wells[w] && F.wells[w].what || "").replace(/"/g, '""')}"`, F.channels[q.a].label, F.channels[q.b].label, q.dist.toFixed(4),
-      Number.isFinite(q.sttc) ? q.sttc.toFixed(6) : "", Number.isFinite(q.nullMax) ? q.nullMax.toFixed(6) : "", q.sig ? 1 : 0].join(","));
+      Number.isFinite(q.sttc) ? q.sttc.toFixed(6) : "", Number.isFinite(q.nullMax) ? q.nullMax.toFixed(6) : "", q.sig ? 1 : 0, Number.isFinite(q.cpeak) ? q.cpeak.toFixed(6) : "", Number.isFinite(q.cpeakLag) ? (q.cpeakLag * 1000).toFixed(2) : ""].join(","));
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([rows.join("\n")], { type: "text/csv" })); a.download = `${F.name.replace(/\.spk$/i, "")}_correlation_pairs.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); });
 }
 
@@ -1115,7 +1221,7 @@ $("themeBtn").addEventListener("click", () => {
 });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => redraw());
 new ResizeObserver(([e]) => document.documentElement.style.setProperty("--topbar-h", Math.ceil(e.target.getBoundingClientRect().height) + "px")).observe(document.querySelector(".topbar"));
-function redrawCharts() { if (F) { hit.plateKey = null; drawTimeline(); drawPlate(); drawRaster(); drawWaveforms(); drawPlayheads(); if (FS.prm) drawStatCharts(); if (NB.prm) { drawNbTimeline(); drawNbOverview(); drawNbHist(); } drawCR(); } }
+function redrawCharts() { if (F) { hit.plateKey = null; drawTimeline(); drawPlate(); drawRaster(); drawWaveforms(); drawPlayheads(); if (FS.prm) drawStatCharts(); if (NB.prm) { drawNbTimeline(); drawNbOverview(); drawNbHist(); drawNbShape(); } drawCR(); } }
 let resizeT; new ResizeObserver(() => { clearTimeout(resizeT); resizeT = setTimeout(redrawCharts, 80); }).observe($("mapCard"));
 
 /* ---------- collapsible panels (plate map and below); the choice applies to every tab and is remembered in this browser ---------- */
@@ -1159,8 +1265,16 @@ const CTRL_DEFAULT = ctrlSnap();
 // controls that change the network bursts or the correlation, with their labels (the Multi-recording analysis tab lists the ones that differ from the defaults)
 const NB_CTRL = [["fsPeriod", "period"], ["fsActive", "active ≥ (spikes/min)"], ["nbMinEl", "electrodes ≥ m"], ["nbN", "N"], ["nbThr", "ISI_N ≤ (ms)"], ["nbMinSp", "ISI_N spikes ≥"],
   ["nbBIsi", "burst ISI ≤ (ms)"], ["nbBMin", "spikes per burst ≥"], ["nbGap", "onset gap τ ≤ (ms)"], ["nbGPct", "grouping electrodes ≥ (%)"], ["nbBin", "recruitment bin (ms)"], ["nbRPct", "recruitment electrodes ≥ (%)"],
-  ["crDt", "STTC ±Δt (ms)"], ["crSpikes", "correlation spikes"], ["crJit", "jitter ± (ms)"], ["crSur", "surrogates"]];
+  ["crDt", "STTC ±Δt (ms)"], ["crSpikes", "correlation spikes"], ["crJit", "jitter ± (ms)"], ["crSur", "surrogates"], ["crCcW", "cross-correlation ± (ms)"], ["crCcB", "cross-correlation bin (ms)"],
+  ["nbPrBin", "shape bin (ms)"], ["nbPrSm", "shape smoothing (bins)"]];
 const fileKey = f => `${f.name}|${f.size}|${f.lastModified}`;
+const sameBytes = (a, b) => { // two files with identical contents (a copy of a recording, or the same file picked again from another folder)
+  if (a.byteLength !== b.byteLength) return false;
+  const n = a.byteLength >> 2, x = new Int32Array(a, 0, n), y = new Int32Array(b, 0, n);
+  for (let i = 0; i < n; i++) if (x[i] !== y[i]) return false;
+  const p = new Uint8Array(a), q = new Uint8Array(b); for (let i = n << 2; i < p.length; i++) if (p[i] !== q[i]) return false;
+  return true;
+};
 
 function freshState(R) {
   let best = -1; for (const c of R.recorded) if (best < 0 || R.counts[c] > R.counts[best]) best = c;
@@ -1188,12 +1302,13 @@ function activate(id) {
   if (id !== CUR) saveTab();
   hideTip(); CUR = id;
   const t = TABS.find(t => t.id === id);
-  $("drop").hidden = !!t || id === "cmp"; $("app").hidden = !t; $("cmp").hidden = id !== "cmp";
+  $("drop").hidden = !!t || id === "cmp" || id === "figs"; $("app").hidden = !t; $("cmp").hidden = id !== "cmp"; $("figs").hidden = id !== "figs";
   if (t) { installTab(t); $("fname").textContent = t.F.name; drawAll(); }
   else {
     if (P.playing) pause(); cancelAnimationFrame(P.raf); F = null;
     $("fname").textContent = id === "cmp" ? `Multi-recording analysis · ${CMP.sel.size} of ${TABS.length} recordings selected` : "No file loaded";
     if (id === "cmp") drawCmp();
+    if (id === "figs") drawFigs();
   }
   renderTabs();
 }
@@ -1211,7 +1326,8 @@ function renderTabs() {
   $("tabs").innerHTML = `<div class="tabgrp rec" role="presentation"><span class="tabcap">Recordings</span>${menu}<div class="tabscroll" role="presentation">`
     + (TABS.length ? TABS.map(t => tab(t.id, esc(short(t.title)), t.title, true)).join("") : `<span class="tabnone">none open</span>`) + `</div></div>`
     + `<div class="tabgrp multi" role="presentation"><span class="tabcap">Comparison</span>`
-    + tab("cmp", `Multi-recording analysis${CMP.sel.size ? ` (${CMP.sel.size})` : ""}`, "Compare the analyses of several recordings", false) + `</div>`;
+    + tab("cmp", `Multi-recording analysis${CMP.sel.size ? ` (${CMP.sel.size})` : ""}`, "Compare the analyses of several recordings", false) + `</div>`
+    + (!FIGURES_ON ? "" : `<div class="tabgrp figs" role="presentation">` + tab("figs", `Figures${typeof FIGS !== "undefined" && FIGS.length ? ` (${FIGS.length})` : ""}`, "Charts added with ＋ Figure, with their legends and results, ready to download", false) + `</div>`);
 }
 function closeTab(id) {
   const i = TABS.findIndex(t => t.id === id); if (i < 0) return;
@@ -1224,15 +1340,19 @@ const redraw = () => CUR === "cmp" ? drawCmp() : drawAll();
 
 // Read the files one after the other. A new file gets its own tab, analysed with the default parameters;
 // a file already open (same name, size and date) is not read again. show: go to the last tab, else stay.
+let openNoteT = 0;
 async function openFiles(files, show) {
   files = [...files].filter(f => f); if (!files.length) return [];
   $("err").textContent = "";
-  const back = CUR, out = [], errs = [];
+  const back = CUR, out = [], errs = [], again = [];
   for (const file of files) {
-    const known = TABS.find(t => t.key === fileKey(file)); if (known) { out.push(known); continue; }
+    // a file that is already open is not read again: its tab is shown instead
+    let known = TABS.find(t => t.key === fileKey(file)); if (known) { out.push(known); again.push(known); continue; }
     $("fname").textContent = `Reading ${file.name}…`; await new Promise(r => setTimeout(r, 0));
     try {
       const buf = await file.arrayBuffer(), t0 = performance.now();
+      known = TABS.find(t => t.F.size === file.size && sameBytes(t.F.dv.buffer, buf)); // same contents, other date or name
+      if (known) { out.push(known); again.push(known); continue; }
       const R = parseSpk(buf); R.name = file.name; R.size = file.size; prepare(R);
       const n = TABS.filter(t => t.F.name === R.name).length;
       const t = { id: "t" + ++tabSeq, key: fileKey(file), title: n ? `${R.name} (${n + 1})` : R.name, F: R, st: freshState(R) };
@@ -1245,6 +1365,8 @@ async function openFiles(files, show) {
   if (errs.length) $("err").textContent = errs.join("\n") + (TABS.length ? "\nThe recordings already open are unchanged." : "");
   const target = show && out.length ? out[out.length - 1].id : (back === null && out.length ? out[out.length - 1].id : back);
   activate(target);
+  clearTimeout(openNoteT); $("openNote").textContent = !again.length ? "" : again.length === 1 ? `${again[0].title} is already open${show && target === again[0].id ? ": showing its tab" : ""}. It was not read again.` : `${again.length} of these files are already open; they were not read again.`;
+  if (again.length) openNoteT = setTimeout(() => { $("openNote").textContent = ""; }, 8000);
   return out;
 }
 
@@ -1266,12 +1388,13 @@ const CMP_MEAS = [
   { k: "dur", id: "cmpMeasD", name: "Median duration (ms)", axis: "median ms", unit: "ms", d: 1, tip: v => `median duration ${fmt(v, 1)} ms` }];
 function cmpValues(t, well) { return nbCompare(t.st.NB.res, t.st.FS.T, well); }
 function cmpChanged(t) { // parameters of this tab that differ from the defaults
-  const c = t.st.ctrl; return NB_CTRL.filter(([id]) => String(c[id]) !== String(CTRL_DEFAULT[id])).map(([id, l]) => id === "fsPeriod" ? `period: ${timeLabel(t.st.FS.a, t.st.FS.T)} – ${timeLabel(t.st.FS.a + t.st.FS.T, t.st.FS.T)}` : `${l} ${c[id]}`);
+  const c = t.st.ctrl, per = periodRule(c) !== periodRule(CTRL_DEFAULT) ? [`period: ${timeLabel(t.st.FS.a, t.st.FS.T)} – ${timeLabel(t.st.FS.a + t.st.FS.T, t.st.FS.T)}`] : [];
+  return per.concat(NB_CTRL.filter(([id]) => id !== "fsPeriod" && String(c[id]) !== String(CTRL_DEFAULT[id])).map(([id, l]) => `${l} ${c[id]}`));
 }
 // analysis parameters reset by "Re-analyse with the default parameters": Firing statistics and Network bursts settings,
 // not the view controls (well shown, time view, table options)
-const ANALYSIS_IDS = CTRL_IDS.filter(id => /^(fs|nb|cr)/.test(id) && !["nbWell", "crWell", "crScale", "nbFrom", "nbTo", "fsOnlyActive", "fsSummary"].includes(id));
-const nbSignature = t => JSON.stringify(NB_CTRL.map(([id]) => String(t.st.ctrl[id])));
+const ANALYSIS_IDS = CTRL_IDS.filter(id => /^(fs|nb|cr)/.test(id) && !["nbWell", "crWell", "crScale", "crMatV", "nbPrM", "nbFrom", "nbTo", "fsOnlyActive", "fsSummary"].includes(id));
+const nbSignature = t => JSON.stringify([periodRule(t.st.ctrl), ...NB_CTRL.filter(([id]) => id !== "fsPeriod").map(([id]) => String(t.st.ctrl[id]))]);
 function drawCmpWarn(sel) { // warning when the selected recordings were not all analysed with the default parameters
   const box = $("cmpWarn"), odd = sel.filter(t => cmpChanged(t).length);
   if (!odd.length || CMP.busy) { box.hidden = !CMP.busy; if (CMP.busy) box.innerHTML = `<b>Re-analysing…</b> ${esc(CMP.busy)}`; return; }
@@ -1315,16 +1438,18 @@ function drawCmp() {
   ws.innerHTML = `<option value="*">All wells (sum)</option>` + wells.map(w => `<option value="${w}">${w}</option>`).join("");
   ws.value = prev === "*" || wells.includes(prev) ? prev : "*";
   const well = ws.value, rows = sel.map(t => ({ t, k: CMP.sel.get(t.id), v: cmpValues(t, well) }));
-  const meas = CMP_MEAS.filter(q => $(q.id).checked), axes = meas.flatMap(q => NB_METHODS.map(m => ({ q, m })));
+  const meths = NB_METHODS.filter(m => $({ isin: "cmpMethI", group: "cmpMethG", recruit: "cmpMethR" }[m]).checked);   // methods shown in the plot and table
+  const meas = CMP_MEAS.filter(q => $(q.id).checked), axes = meas.flatMap(q => meths.map(m => ({ q, m })));
   const nbAxes = axes.map(a => ({ l1: CMP_AXIS[a.m], l2: a.q.axis, col: C[{ n: "meas-n", rate: "meas-r", dur: "meas-d" }[a.q.k]], grp: a.q.k,
     val: r => r.v[a.m][a.q.k], title: `${NB_NAME[a.m]} · ${a.q.name.toLowerCase()}`, tip: a.q.tip }));
-  CMP.hit = drawSpider("cmpSpider", rows, nbAxes, $("cmpScale").value, "Tick at least one measure");
+  CMP.hit = drawSpider("cmpSpider", rows, nbAxes, $("cmpScale").value, !meths.length ? "Tick at least one method" : "Tick at least one measure");
   CMP.well = well;
   drawCmpFiring(sel, well);
   drawCmpCorr(sel, well);
+  drawCmpBase(sel, well);
   // table: one column per axis, grouped by measure
   const tb = $("cmpTable"), nc = 3 + axes.length;
-  tb.innerHTML = `<thead><tr><th rowspan="2">Recording</th><th rowspan="2" class="n">Period</th><th rowspan="2" class="n">Active electrodes</th>${meas.map(q => `<th colspan="${NB_METHODS.length}" class="grp m-${q.k}">${q.name}</th>`).join("")}</tr>`
+  tb.innerHTML = `<thead><tr><th rowspan="2">Recording</th><th rowspan="2" class="n">Period</th><th rowspan="2" class="n">Active electrodes</th>${meas.map(q => `<th colspan="${meths.length}" class="grp m-${q.k}">${q.name}</th>`).join("")}</tr>`
     + `<tr>${axes.map(a => `<th class="n">${NB_NAME[a.m]}</th>`).join("")}</tr></thead><tbody>`
     + (rows.length ? rows.map(({ t, k, v }) => {
       const res = t.st.NB.res, act = well === "*" ? [...res.values()].reduce((s, r) => s + r.active, 0) : res.has(well) ? res.get(well).active : NaN;
@@ -1377,6 +1502,84 @@ function drawCmpCorr(sel, well) {
   $("cmpNoteC").textContent = !all.length ? "" : `${well === "*" ? "Pairs of every recorded well pooled (pairs are only formed within a well)" : "In well " + well}, with the Correlation parameters, period and active electrodes of each recording's tab. `
     + `Neighbours: pairs at most 1.5 electrode spacings apart (diagonals included). Compare wells, not pairs: the pairs of one well are not independent.`;
   crCmpProgress();
+}
+// Change from a baseline recording: each measure of each well of each selected recording divided by the same measure of the same
+// well in the baseline (well by well: the well is the unit). Firing and single-electrode bursts: mean over the well's active electrodes.
+const BASE_MEAS = [
+  { k: "active", s: "Active el.", name: "Active electrodes", d: 0, f: (b) => b.fw && b.fw.active },
+  { k: "mfr", s: "Mean rate", name: "Mean firing rate (Hz)", d: 2, f: b => b.fw && b.fw.rate.mean },
+  { k: "wellRate", s: "Well rate", name: "Well firing rate (spikes/s)", d: 1, f: b => b.fw && b.fw.wellRate },
+  { k: "burstRate", s: "Bursts/min", name: "Bursts per electrode (/min)", d: 2, f: b => b.fw && b.fw.burstRate.mean },
+  { k: "burstDur", s: "Burst dur.", name: "Burst duration (ms)", d: 0, f: b => b.fw && b.fw.burstDur.mean * 1000 },
+  { k: "randomPct", s: "Random spikes", name: "Random spikes (%)", d: 1, f: b => b.fw && b.fw.randomPct.mean },
+  { k: "nbRate", s: "NB rate", name: "Network bursts (/min)", d: 2, f: b => b.nb && b.nb.summary[b.m].perMin },
+  { k: "nbDur", s: "NB duration", name: "Network-burst duration (ms, median)", d: 0, f: b => b.nb && b.nb.summary[b.m].durMedian * 1000 },
+  { k: "nbPct", s: "Spikes in NBs", name: "Spikes in network bursts (%)", d: 1, f: b => b.nb && b.nb.summary[b.m].pctSpikes },
+  { k: "rise", s: "NB rise", name: "Network-burst rise 10–90 % (ms)", d: 0, f: b => b.nb && b.nb.shape[b.m].rise1090 * 1000 },
+  { k: "decay", s: "NB decay", name: "Network-burst decay 90–10 % (ms)", d: 0, f: b => b.nb && b.nb.shape[b.m].decay9010 * 1000 },
+  { k: "sttc", s: "Median STTC", name: "Median STTC", d: 3, f: b => b.cr && b.cr.summary.median, cr: true },
+  { k: "pctSig", s: "Correlated pairs", name: "Correlated pairs (%)", d: 1, f: b => b.cr && b.cr.summary.pctSig, cr: true },
+  { k: "cpeak", s: "Mean C_peak", name: "Mean C_peak", d: 4, f: b => b.cr && b.cr.summary.cpeakMean, cr: true }];
+function cmpBaseRows(sel, well) { // [{ t, k, w, vals: {meas: value}, ratio: {meas: value / baseline} }], baseline first
+  const base = sel.find(t => t.id === CMP.base) || sel[0]; if (!base) return { base: null, rows: [] };
+  CMP.base = base.id;
+  const m = $("cmpBaseM").value, order = [base, ...sel.filter(t => t !== base)];
+  const vals = (t, w) => { const v = tabView(t), cs = crState(t), b = { fw: (v.fs.wells || []).find(x => x.well === w), nb: v.nb.res && v.nb.res.get(w), cr: cs.done ? cs.res.get(w) : null, m };
+    return Object.fromEntries(BASE_MEAS.map(q => { const x = q.f(b); return [q.k, x == null ? (q.cr && !cs.done ? undefined : NaN) : x]; })); };
+  const wells = well === "*" ? [...base.F.recordedWells].sort(wellOrder) : base.F.recordedWells.has(well) ? [well] : [];
+  const rows = [];
+  for (const w of wells) { const bv = vals(base, w);
+    for (const t of order) { if (!t.F.recordedWells.has(w)) continue; const v = t === base ? bv : vals(t, w);
+      rows.push({ t, k: CMP.sel.get(t.id), w, base: t === base, vals: v, ratio: Object.fromEntries(BASE_MEAS.map(q => [q.k, t === base ? 1 : v[q.k] / bv[q.k]])) }); } }
+  return { base, rows };
+}
+function cmpShortNames(sel) { // id -> the part of the file name that differs between the selected recordings (tokens split on "_")
+  const tok = t => t.title.replace(/\.spk$/i, "").replace(/(\(\d+\))+$/, "").split("_"), T = sel.map(tok), n = Math.min(...T.map(x => x.length));
+  let p = 0; while (p < n && T.every(x => x[p] === T[0][p])) p++;
+  let q = 0; while (q < n - p && T.every(x => x[x.length - 1 - q] === T[0][T[0].length - 1 - q])) q++;
+  return new Map(sel.map((t, i) => [t.id, T[i].slice(p, T[i].length - q).join("_") || T[i].slice(Math.max(0, p - 1), p).join("_") || t.title]));
+}
+function drawCmpBase(sel, well) {
+  const bs = $("cmpBaseSel"); bs.innerHTML = sel.map(t => `<option value="${t.id}"${t.id === CMP.base ? " selected" : ""}>${esc(t.title)}</option>`).join("");
+  const { base, rows } = cmpBaseRows(sel, well); if (base) bs.value = base.id;
+  const m = $("cmpBaseM").value, cv = $("cmpBaseDots"), { ctx, W, H } = setup(cv); CMP.hitB = [];
+  const pers = [...new Set(sel.map(t => fmtTime(tabView(t).fs.T)))];
+  $("cmpBaseSub").innerHTML = !base ? "" : `Each measure of each well divided by the same measure of the same well in the baseline, <b>${esc(base.title)}</b> (1 = no change; log scale). `
+    + `One dot per well and recording, in the recording's colour. Firing and burst measures are means over the well's active electrodes; network bursts are those of ${NB_NAME[m]}. `
+    + (pers.length > 1 ? `<b>The analysis periods differ in length (${pers.join(", ")}):</b> use the same period rule in every recording (Firing statistics › Analysis period › Apply to all) so that the values are comparable. ` : `Analysis period: ${pers[0] || "–"} in every recording. `)
+    + `With one well per condition this is a description, not a statistical test.`;
+  const others = rows.filter(r => !r.base), meas = BASE_MEAS.filter(q => others.some(r => Number.isFinite(r.ratio[q.k]) && r.ratio[q.k] > 0));
+  if (!base || sel.length < 2) { ctx.fillStyle = C.muted; ctx.textAlign = "center"; ctx.fillText(sel.length ? "Tick a second recording to compare it with the baseline" : "Tick two or more recordings above", W / 2, H / 2); }
+  else if (!meas.length) { ctx.fillStyle = C.muted; ctx.textAlign = "center"; ctx.fillText("No measure can be compared: the baseline has no value or zero in these wells", W / 2, H / 2); }
+  else {
+    const lg = others.flatMap(r => meas.map(q => Math.log2(r.ratio[q.k]))).filter(Number.isFinite), lim = Math.min(5, Math.max(1, Math.ceil(Math.max(...lg.map(Math.abs)))));
+    const L = 60, Rm = 12, T = 10, B = 96, pw = W - L - Rm, ph = H - T - B, fy = v => T + ph / 2 - Math.max(-lim, Math.min(lim, v)) / lim * ph / 2, colW = pw / meas.length;
+    ctx.font = `13px ${C.font}`; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    for (let e = -lim; e <= lim; e++) { const y = Math.round(fy(e)) + .5; ctx.strokeStyle = e === 0 ? C.axis : C.grid; ctx.lineWidth = e === 0 ? 1.5 : 1; ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(L + pw, y); ctx.stroke();
+      ctx.fillStyle = C.muted; ctx.fillText(e === 0 ? "1" : e > 0 ? `×${2 ** e}` : `÷${2 ** -e}`, L - 6, y); }
+    ctx.save(); ctx.translate(12, T + ph / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillText("value / baseline (log scale)", 0, 0); ctx.restore();
+    const recs = sel.filter(t => t !== base), step = Math.min(14, colW * .7 / Math.max(1, recs.length));
+    meas.forEach((q, i) => {
+      const cx = L + (i + .5) * colW;
+      if (i) { ctx.strokeStyle = C.grid; ctx.beginPath(); ctx.moveTo(Math.round(L + i * colW) + .5, T); ctx.lineTo(Math.round(L + i * colW) + .5, T + ph); ctx.stroke(); }
+      ctx.save(); ctx.translate(cx, T + ph + 8); ctx.rotate(-Math.PI / 5); ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.fillStyle = C["ink-2"]; ctx.font = `12px ${C.font}`;
+      ctx.fillText(q.s, 0, 0); ctx.restore();
+      for (const r of others) { const v = r.ratio[q.k]; if (!(Number.isFinite(v) && v > 0)) continue;
+        const ri = recs.indexOf(r.t), x = cx + (ri - (recs.length - 1) / 2) * step, l2 = Math.log2(v), y = fy(l2), out = Math.abs(l2) > lim;
+        ctx.fillStyle = css(`--cat-${r.k + 1}`); ctx.beginPath();
+        if (out) { const d = l2 > 0 ? -1 : 1; ctx.moveTo(x, y + d * 6); ctx.lineTo(x - 5, y - d * 2); ctx.lineTo(x + 5, y - d * 2); ctx.closePath(); } else ctx.arc(x, y, 4.5, 0, 2 * Math.PI);
+        ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = C.surface; ctx.stroke(); CMP.hitB.push({ x, y, r, q }); }
+    });
+  }
+  $("cmpBaseLegend").innerHTML = !base ? "" : sel.map(t => `<span><span class="sw" style="background:var(--cat-${CMP.sel.get(t.id) + 1});border-radius:50%"></span> ${esc(t.title)}${t === base ? " (baseline)" : ""}</span>`).join("")
+    + `<span style="color:var(--muted)">▲▼ beyond the scale · hover a dot for its values</span>`;
+  // table: one row per measure, one column per recording and well
+  const cell = (r, q) => { const v = r.vals[q.k]; if (v === undefined) return `<td class="n">…</td>`; const x = r.ratio[q.k];
+    return `<td class="n">${fmt(v, q.d)}${r.base ? "" : `<small>${Number.isFinite(x) ? "×" + fmt(x, x < 10 ? 2 : 1) : "–"}</small>`}</td>`; };
+  const nm = cmpShortNames(sel);
+  $("cmpBaseTable").innerHTML = !rows.length ? "" : `<thead><tr><th>Measure</th>${rows.map(r => `<th class="n" title="${esc(r.t.title)}"><span class="sw" style="background:var(--cat-${r.k + 1})"></span> ${esc(nm.get(r.t.id))} · ${r.w}${r.base ? " (baseline)" : ""}</th>`).join("")}</tr></thead><tbody>`
+    + BASE_MEAS.map(q => `<tr><td>${q.name}</td>${rows.map(r => cell(r, q)).join("")}</tr>`).join("") + `</tbody>`;
+  CMP.baseRows = rows;
 }
 function drawSpider(id, rows, axes, scale, noAxes) {
   const cv = $(id), { ctx, W, H } = setup(cv), n = axes.length, hits = [];
@@ -1487,7 +1690,7 @@ function drawSpider(id, rows, axes, scale, noAxes) {
   addEventListener("resize", () => secClose(false)); addEventListener("scroll", () => secClose(false), { passive: true });
   $("tabs").addEventListener("keydown", e => { // arrow keys move between tabs
     const b = e.target.closest("[data-tab]"); if (!b || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
-    const ids = [...TABS.map(t => t.id), "cmp"], i = ids.indexOf(b.dataset.tab), j = (i + (e.key === "ArrowRight" ? 1 : -1) + ids.length) % ids.length;
+    const ids = [...TABS.map(t => t.id), "cmp", ...(FIGURES_ON ? ["figs"] : [])], i = ids.indexOf(b.dataset.tab), j = (i + (e.key === "ArrowRight" ? 1 : -1) + ids.length) % ids.length;
     e.preventDefault(); activate(ids[j]); $("tab-" + ids[j]).focus();
   });
   $("cmpList").addEventListener("change", e => {
@@ -1503,12 +1706,25 @@ function drawSpider(id, rows, axes, scale, noAxes) {
     else if (b.id === "cmpRedoYes") reanalyseDefaults();
   });
   $("cmpIn").addEventListener("change", e => { const fs = [...e.target.files]; e.target.value = ""; openFiles(fs, false); });
-  for (const id of ["cmpWell", "cmpScale", "cmpMeasN", "cmpMeasR", "cmpMeasD"]) $(id).addEventListener("change", drawCmp);
+  for (const id of ["cmpWell", "cmpScale", "cmpMeasN", "cmpMeasR", "cmpMeasD", "cmpMethI", "cmpMethG", "cmpMethR"]) $(id).addEventListener("change", drawCmp);
+  $("cmpBaseSel").addEventListener("change", e => { CMP.base = e.target.value; drawCmp(); });
+  $("cmpBaseM").addEventListener("change", drawCmp);
+  $("cmpBaseDots").addEventListener("mousemove", e => { const [x, y, zs] = zoomXY($("cmpBaseDots"), e); if (zm.cmpBaseDots.dragging()) return;
+    let best = null, bd = 9 / zs; for (const h of CMP.hitB || []) { const d = Math.hypot(h.x - x, h.y - y); if (d < bd) { bd = d; best = h; } }
+    if (!best) return hideTip(); const { r, q } = best, b = (CMP.baseRows || []).find(z => z.base && z.w === r.w);
+    showTip(e, `<b>${esc(r.t.title)} · well ${r.w}</b><br>${q.name}: ${fmt(r.vals[q.k], q.d)}<br>baseline: ${b ? fmt(b.vals[q.k], q.d) : "–"} · ×${fmt(r.ratio[q.k], 3)}`); });
+  $("cmpBaseDots").addEventListener("mouseleave", hideTip);
+  $("cmpBaseCsv").addEventListener("click", () => { const rows = CMP.baseRows || []; if (!rows.length) return; const b = rows.find(r => r.base), q = x => `"${String(x).replace(/"/g, '""')}"`;
+    const out = [`# baseline: ${b ? b.t.title : ""}; network bursts: ${$("cmpBaseM").value}; firing and bursts: mean over the active electrodes of each well`, "recording,well,period_start_s,period_s,measure,value,baseline_value,ratio"];
+    for (const r of rows) { const fs = tabView(r.t).fs, bv = rows.find(z => z.base && z.w === r.w); for (const m of BASE_MEAS) { const v = r.vals[m.k], x = r.ratio[m.k], c = bv ? bv.vals[m.k] : NaN;
+      out.push([q(r.t.title), r.w, fs.a.toFixed(3), fs.T.toFixed(3), q(m.name), Number.isFinite(v) ? v : "", Number.isFinite(c) ? c : "", Number.isFinite(x) ? x : ""].join(",")); } }
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([out.join("\n")], { type: "text/csv" })); a.download = "change_from_baseline.csv"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); });
+  const zm = {}; for (const id of ["cmpSpider", "cmpSpiderF", "cmpSpiderC", "cmpBaseDots"]) zm[id] = makeZoomable($(id), () => { if (CUR === "cmp") drawCmp(); });
   for (const [id, key] of [["cmpSpider", "hit"], ["cmpSpiderF", "hitF"], ["cmpSpiderC", "hitC"]]) {
     const sp = $(id);
     sp.addEventListener("mousemove", e => {
-      const rc = sp.getBoundingClientRect(), x = e.clientX - rc.left, y = e.clientY - rc.top, H = CMP[key] || [];
-      let best = null, bd = 12; for (const h of H) { const d = Math.hypot(h.x - x, h.y - y); if (d < bd) { bd = d; best = h; } }
+      const [x, y, zs] = zoomXY(sp, e), H = CMP[key] || []; if (zm[id].dragging()) return;
+      let best = null, bd = 12 / zs; for (const h of H) { const d = Math.hypot(h.x - x, h.y - y); if (d < bd) { bd = d; best = h; } }
       if (!best) return hideTip();
       const same = H.filter(h => h.k === best.k && Math.hypot(h.x - best.x, h.y - best.y) < 1);   // coincident points
       const a = best.a; showTip(e, `<b>${a.title}</b> · ${CMP.well === "*" ? "all wells" : "well " + CMP.well}<br>` + same.map(h => `${esc(h.r.t.title)}: ${a.tip(a.val(h.r))}`).join("<br>"));

@@ -9,7 +9,8 @@ from correlation import correlation
 spk, js = sys.argv[1], sys.argv[2]
 excl = sys.argv[3] if len(sys.argv) > 3 else "all"
 page = json.load(open(js))
-py = {w: r for w, r in correlation(read_spk(spk), exclude=excl).items()}
+n_sur = next(iter(page.values()), {}).get("nSur", 19)   # the number of surrogates the page dump used
+py = {w: r for w, r in correlation(read_spk(spk), exclude=excl, n_sur=n_sur).items()}
 bad, worst, n_pairs, n_sig = [], 0.0, 0, 0
 def close(a, b, what):
     global worst
@@ -27,10 +28,11 @@ for w in sorted(set(page) & set(py)):
         what = f"{w} {x[0]}-{x[1]}"
         if (x[0], x[1]) != (y["a"], y["b"]): bad.append(f"{what}: electrodes differ"); break
         close(x[2], y["dist"], what + " distance"); close(x[3], y["sttc"], what + " STTC"); close(x[4], y["null_max"], what + " surrogate max")
+        close(x[6], y["cpeak"], what + " C_peak"); close(x[7], y["cpeak_lag"], what + " C_peak lag")
         if x[5] != y["sig"]: bad.append(f"{what}: correlated page {x[5]} python {y['sig']}")
         n_pairs += 1; n_sig += y["sig"]
-    for k, kk in [("pairs", "pairs"), ("median", "median"), ("mean", "mean"), ("pctSig", "pct_sig"), ("near", "near"), ("far", "far")]:
+    for k, kk in [("pairs", "pairs"), ("median", "median"), ("mean", "mean"), ("pctSig", "pct_sig"), ("near", "near"), ("far", "far"), ("cpeakMean", "cpeak_mean"), ("cpeakMedian", "cpeak_median")]:
         close(p["summary"][k], q["summary"][kk], f"{w} {k}")
-print(f"{os.path.basename(spk)}: {len(py)} wells, {n_pairs} pairs ({n_sig} correlated), network bursts left out: {excl}")
+print(f"{os.path.basename(spk)}: {len(py)} wells, {n_pairs} pairs ({n_sig} correlated), network bursts left out: {excl}, {n_sur} surrogates")
 print(f"  largest absolute difference {worst:.2e}")
 print("  RESULT:", "IDENTICAL (correlated pairs exact, values within 1e-9)" if not bad else f"{len(bad)} DIFFERENCES: " + "; ".join(bad[:5]))

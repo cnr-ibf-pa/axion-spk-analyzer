@@ -20,6 +20,7 @@
 </div>
 <main>
   <div class="err" id="err" role="alert"></div>
+  <div class="opennote" id="openNote" role="status"></div>
   <section id="drop">
     <h2>Drop an Axion spike file (.spk) here</h2>
     <p>or use <b>Open .spk…</b> (you can select several files). Each recording opens in its own tab, named after the file; the Multi-recording analysis tab sets them side by side. Files are read in your browser and never uploaded.</p>
@@ -119,8 +120,15 @@
     <div class="card" id="fsCard">
       <div class="toolbar">
         <h3>Firing statistics</h3><span class="grow"></span>
-        <label>Period <select id="fsPeriod"><option value="all" selected>Whole recording</option><option value="window">Raster window</option></select></label>
         <button id="fsCsvEl">Export electrodes (CSV)</button><button id="fsCsvWell">Export wells (CSV)</button>
+      </div>
+      <div class="toolbar fsperiod">
+        <label>Analysis period <select id="fsPeriod"><option value="all" selected>Whole recording</option><option value="first">First minutes</option><option value="last">Last minutes</option><option value="custom">From – to</option><option value="window">Raster window</option></select></label>
+        <label class="fsper-min" hidden><input id="fsPerMin" type="number" value="5" min="0.1" step="1" aria-label="Minutes"> min</label>
+        <label class="fsper-custom" hidden title="Seconds (385.2) or m:ss (6:25.2)">from <input id="fsFrom" class="tbox" inputmode="decimal" value="0" aria-label="Period start"> to <input id="fsTo" class="tbox" inputmode="decimal" value="5:00" aria-label="Period end"></label>
+        <button class="ib" data-info="period" aria-label="About the analysis period">i</button>
+        <button id="fsPerAll" title="Use this period rule in every open recording and recompute them">Apply to all open recordings</button>
+        <span id="fsPerNote" style="color:var(--muted)"></span>
       </div>
       <div class="sub" id="fsSub"></div>
       <div class="fsparams">
@@ -197,6 +205,19 @@
       </div>
 
       <div class="fsblock">
+        <div class="toolbar nbshapebar"><h4 style="margin:0">Average network-burst shape <button class="ib" data-info="nbShape" aria-label="About the average network-burst shape">i</button></h4><span class="grow"></span>
+          <label>Method <select id="nbPrM"><option value="isin">ISI_N</option><option value="group" selected>Burst grouping</option><option value="recruit">Recruitment</option></select></label>
+          <label>Bin<input id="nbPrBin" type="number" value="10" min="0.5" step="1"> ms</label>
+          <label>Smoothing<input id="nbPrSm" type="number" value="5" min="1" step="2"> bins</label></div>
+        <div class="sub" id="nbShapeSub"></div>
+        <div class="nbshape">
+          <div><canvas id="nbShape" aria-label="Average shape of the network bursts of the well, aligned on their peak and normalised"></canvas>
+            <div class="legend"><span><span class="sw" style="background:var(--accent);height:3px;border:0"></span> average, normalised</span><span><span class="sw" style="background:var(--ink);height:2px;border:0"></span> fitted exponentials</span><span><span class="sw" style="background:var(--muted);height:2px;border:0"></span> 10 % and 90 % levels</span></div></div>
+          <div class="wfstats" id="nbShapeStats"></div>
+        </div>
+      </div>
+
+      <div class="fsblock">
         <div class="toolbar"><h4 style="margin:0">Network bursts per well and method <button class="ib" data-info="nbStats" aria-label="About the network burst statistics">i</button></h4></div>
         <div class="tscroll" style="margin-top:6px"><table class="st" id="nbTable"><thead></thead><tbody></tbody></table></div>
       </div>
@@ -214,10 +235,12 @@
         <label>Spikes <select id="crSpikes"><option value="all" selected>All spikes</option><option value="isin">Outside network bursts (ISI_N)</option><option value="group">Outside network bursts (burst grouping)</option><option value="recruit">Outside network bursts (recruitment)</option></select> <button class="ib" data-info="crBursts" aria-label="About leaving out network bursts">i</button></label>
         <label>Jitter ±<input id="crJit" type="number" value="50" min="1" step="10"> ms</label>
         <label>Surrogates<input id="crSur" type="number" value="19" min="0" max="999" step="1"> <button class="ib" data-info="crSig" aria-label="About the significance test">i</button></label>
-        <label>Matrix colours <select id="crScale"><option value="fixed" selected>0 – 1, same for every well</option><option value="well">0 – largest STTC of the well</option></select></label>
+        <label>Cross-correlation ±<input id="crCcW" type="number" value="150" min="1" step="10"> ms, bin<input id="crCcB" type="number" value="5" min="0.1" step="1"> ms <button class="ib" data-info="cpeak" aria-label="About C_peak">i</button></label>
+        <label>Matrix shows <select id="crMatV"><option value="sttc" selected>STTC</option><option value="cpeak">C_peak</option></select></label>
+        <label>Matrix colours <select id="crScale"><option value="fixed" selected>0 – 1, same for every well</option><option value="well">0 – largest value of the well</option></select></label>
       </div>
       <div class="crgrid">
-        <div><h4>STTC of every pair <button class="ib" data-info="crMatrix" aria-label="About the matrix">i</button></h4><canvas id="crMat" aria-label="Matrix of the STTC of every pair of active electrodes of the well"></canvas>
+        <div><h4><span id="crMatTitle">STTC of every pair</span> <button class="ib" data-info="crMatrix" aria-label="About the matrix">i</button></h4><canvas id="crMat" aria-label="Matrix of the STTC or C_peak of every pair of active electrodes of the well"></canvas>
           <div class="legend" id="crLegend"></div></div>
         <div><h4>STTC against distance <button class="ib" data-info="crDist" aria-label="About STTC against distance">i</button></h4><canvas id="crDist" aria-label="STTC of every pair against the distance between the two electrodes"></canvas>
           <div class="legend"><span><span class="sw" style="background:var(--accent);border-radius:50%"></span> correlated pair</span><span><span class="sw" style="background:var(--muted);border-radius:50%;opacity:.6"></span> not correlated</span><span><span class="sw" style="background:var(--ink);height:2px;border:0"></span> median per distance</span></div></div>
@@ -245,6 +268,7 @@
       <div class="cmplist" id="cmpList"></div>
       <div class="toolbar" style="margin-top:12px">
         <label>Wells<select id="cmpWell"></select></label>
+        <span>Methods <label><input type="checkbox" id="cmpMethI" checked> ISI<sub>N</sub></label> <label><input type="checkbox" id="cmpMethG" checked> burst grouping</label> <label><input type="checkbox" id="cmpMethR" checked> recruitment</label></span>
         <span>Measures <label><input type="checkbox" id="cmpMeasN" checked> count</label> <label><input type="checkbox" id="cmpMeasR" checked> rate</label> <label><input type="checkbox" id="cmpMeasD" checked> median duration</label></span>
         <label>Radial scale<select id="cmpScale"><option value="axis" selected>Each axis to its own maximum</option><option value="measure">One scale per measure</option></select></label>
       </div>
@@ -258,6 +282,36 @@
         <div><h4>Firing per recording: values</h4><div class="tscroll"><table class="st" id="cmpTableF"></table></div><p class="sub" id="cmpNoteF" style="margin-top:8px"></p></div>
         <div><h4>Correlation per recording: values</h4><div class="tscroll"><table class="st" id="cmpTableC"></table></div><p class="sub" id="cmpNoteC" style="margin-top:8px"></p></div>
       </div>
+      <div class="fsblock cmpbase" id="cmpBase"> <!-- each measure of each well divided by the same well in a baseline recording -->
+        <div class="toolbar"><h4 style="margin:0">Change from a baseline recording, well by well <button class="ib" data-info="cmpBase" aria-label="About the change from a baseline">i</button></h4><span class="grow"></span>
+          <label>Baseline <select id="cmpBaseSel" aria-label="Baseline recording"></select></label>
+          <label>Network bursts of <select id="cmpBaseM"><option value="isin">ISI_N</option><option value="group" selected>Burst grouping</option><option value="recruit">Recruitment</option></select></label>
+          <button id="cmpBaseCsv">Export (CSV)</button></div>
+        <p class="sub" id="cmpBaseSub"></p>
+        <canvas id="cmpBaseDots" aria-label="Each measure of each well divided by the same well in the baseline recording, log scale, one dot per well"></canvas>
+        <div class="legend" id="cmpBaseLegend"></div>
+        <div class="tscroll" style="margin-top:8px"><table class="st" id="cmpBaseTable"></table></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="figs" hidden> <!-- Figures tab: charts added with "+ Figure" (js/figures.js) -->
+    <div class="card">
+      <div class="toolbar">
+        <h3>Figures</h3><span class="grow"></span>
+        <button type="button" id="figZip" disabled>Download all (ZIP)</button>
+        <button type="button" id="figClear" disabled>Remove all</button>
+      </div>
+      <p class="sub">Use <b>＋ Figure</b> in the title bar of a panel to add one of its charts here, or make a spike raster of the same time window of every open recording with the bar below. Each image is drawn on a white background at 3× screen resolution, with the chart's title, the recording, its legend and the results shown in the panel when it was added. Edit the title and add notes: the image follows. <b>Download PNG</b> saves one figure; <b>Download all</b> saves a ZIP with every image and a text file of their titles, results and notes. Figures are kept only in this page: they are lost when it is closed or reloaded.</p>
+      <div class="toolbar figmake" id="figRaster">
+        <b>Raster of all open recordings</b>
+        <label title="Seconds (30) or m:ss (0:30), from the start of each recording">From <input id="figRFrom" class="tbox" inputmode="decimal" value="0" aria-label="Start time"> to <input id="figRTo" class="tbox" inputmode="decimal" value="1:00" aria-label="End time"> (s or m:ss)</label>
+        <label>Wells <select id="figRWell" aria-label="Wells shown"></select></label>
+        <label>Rows <select id="figRRows"><option value="active" selected>Electrodes with spikes in that time</option><option value="all">All recorded electrodes</option></select></label>
+        <button type="button" id="figRAdd">Add figure</button>
+        <span id="figRInfo" style="color:var(--muted)"></span>
+      </div>
+      <div class="figlist" id="figList"></div>
     </div>
   </section>
 </main>
@@ -267,5 +321,6 @@
 <script src="js/analysis.js"></script>
 <script src="js/info.js"></script>
 <script src="js/mea_pipeline.js"></script>
+<!-- Figures tab switched off for now (FIGURES_ON in js/mea_pipeline.js): <script src="js/figures.js"></script> -->
 </body>
 </html>
